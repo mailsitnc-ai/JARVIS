@@ -80,7 +80,7 @@ def launch(direct: bool = False) -> str:
             trouble = f"{app.name} wouldn't open ({exc}); "
     try:
         from core.cli import _spawn_daemon
-        _spawn_daemon(show=False)
+        _spawn_daemon(show=False, via_app=False)   # the app route is what has just failed
     except Exception as exc:
         return f"{trouble}I couldn't start JARVIS: {exc}"
     return f"{trouble}started the engine directly"

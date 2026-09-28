@@ -293,6 +293,12 @@ class HotkeyListener(threading.Thread):
         arrive - so check it explicitly instead of reporting a working hotkey that does nothing.
         Permission to listen (Input Monitoring) is separate from permission to move the mouse
         (Accessibility), which is why hand control can work while the hotkey doesn't.
+
+        This only ever asks the question. It deliberately does not REQUEST the permission, although
+        IOKit offers that: JARVIS is a background app with no window of its own, and a request from
+        one of those is answered by macOS itself - with a refusal, written down, silently, no prompt
+        shown to anybody. Requesting therefore makes the permission harder to grant rather than
+        easier. It has to be added by hand in System Settings, and this tells us when it has been.
         """
         if sys.platform != "darwin":
             return None
@@ -301,12 +307,7 @@ class HotkeyListener(threading.Thread):
             iokit = ctypes.cdll.LoadLibrary(ctypes.util.find_library("IOKit"))
             iokit.IOHIDCheckAccess.restype = ctypes.c_int
             iokit.IOHIDCheckAccess.argtypes = [ctypes.c_uint]
-            state = int(iokit.IOHIDCheckAccess(1))          # kIOHIDRequestTypeListenEvent
-            if state != 0:                                   # ask macOS to show the prompt once
-                iokit.IOHIDRequestAccess.restype = ctypes.c_bool
-                iokit.IOHIDRequestAccess.argtypes = [ctypes.c_uint]
-                iokit.IOHIDRequestAccess(1)
-            return state
+            return int(iokit.IOHIDCheckAccess(1))           # kIOHIDRequestTypeListenEvent
         except Exception:
             return None
 
@@ -401,13 +402,13 @@ class HotkeyListener(threading.Thread):
             # things done about them. A rebuilt app bundle is a new app as far as macOS is concerned,
             # so an old entry that is still switched on in Settings counts as a refusal here.
             self.error = (
-                "macOS isn't letting me hear the keyboard yet - "
-                + ("switch JARVIS off and on again in System Settings > Privacy & Security > "
-                   "Input Monitoring (an entry left over from an older build is still a refusal)"
-                   if access == 1 else
-                   "say yes to the Input Monitoring request macOS is about to show you")
-                + ". I will keep asking, so there is no need to restart me; until then, "
-                  "summon me from the Dock or say 'Jarvis'.")
+                "macOS isn't letting me hear the keyboard yet. Open System Settings > Privacy & "
+                "Security > Input Monitoring, click + and add JARVIS from your Desktop (a background "
+                "app cannot put that prompt up for itself, so it has to be added by hand"
+                + ("; an entry left from an older build counts as a refusal, so remove it first"
+                   if access == 1 else "")
+                + "). I will keep checking, so there is no need to restart me; until then, summon me "
+                  "from the Dock or say 'Jarvis'.")
             self.ready.set()
             return
         debug = None

@@ -117,8 +117,35 @@ def cmd_skills(args) -> int:
 
 # ---- window / daemon ---------------------------------------------------------------------------
 
-def _spawn_daemon(show: bool) -> None:
+def _through_the_app() -> bool:
+    """Start JARVIS through JARVIS.app, if it is there. Returns False if it isn't, or wouldn't open.
+
+    This is not a nicety. macOS grants the camera, the microphone and - above all - the keyboard to
+    the app, not to whichever python happens to be running, so an engine started any other way comes
+    up unable to hear Ctrl+Shift+J at all. `jarvis on` should not quietly give you that JARVIS."""
+    from .oslayer import IS_MAC
+
+    if not IS_MAC:
+        return False
+    try:
+        from core import keeper
+
+        app = keeper.app_bundle()
+        if app is None:
+            return False
+        keeper.clear_wrappers()          # never a second wrapper on top of an old one
+        subprocess.run(["open", "-g", "-a", str(app)], check=True, capture_output=True, timeout=90)
+        return True
+    except Exception:
+        return False
+
+
+def _spawn_daemon(show: bool, via_app: bool = True) -> None:
+    """Start the engine in the background. `via_app` off is the deliberate last resort: an engine
+    that cannot hear the keyboard is still worth far more than no engine at all."""
     from .oslayer import IS_WINDOWS
+    if via_app and _through_the_app():
+        return                           # the app puts its own window up; nothing more to ask for
     argv = [_pythonw(), str(ROOT / "jarvis.py"), "daemon"] + (["--show"] if show else [])
     kwargs = dict(cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                   stderr=subprocess.DEVNULL, close_fds=True)

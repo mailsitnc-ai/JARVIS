@@ -182,6 +182,36 @@ class TestGuard(unittest.TestCase):
                 sys.modules["window_manager.ipc"] = saved
 
 
+class TestSpawnPath(unittest.TestCase):
+    """`jarvis on` must not quietly hand you an engine that cannot hear the keyboard."""
+
+    def test_the_app_is_tried_first(self):
+        from core import cli
+
+        ran = []
+        with _patched(cli, _through_the_app=lambda: ran.append("app") or True):
+            cli._spawn_daemon(show=True)
+        self.assertEqual(ran, ["app"])
+
+    def test_without_the_app_it_falls_back_to_a_bare_engine(self):
+        from core import cli
+
+        ran = []
+        with _patched(cli, _through_the_app=lambda: False,
+                      subprocess=_fake_subprocess(ran), _pythonw=lambda: "python3"):
+            cli._spawn_daemon(show=False)
+        self.assertTrue(any("jarvis.py" in " ".join(line) for line in ran))
+
+    def test_the_keeper_can_insist_on_the_bare_engine(self):
+        from core import cli
+
+        tried = []
+        with _patched(cli, _through_the_app=lambda: tried.append(1) or True,
+                      subprocess=_fake_subprocess([]), _pythonw=lambda: "python3"):
+            cli._spawn_daemon(show=False, via_app=False)
+        self.assertEqual(tried, [])
+
+
 class TestLaunch(unittest.TestCase):
     def test_the_app_bundle_is_preferred_so_mac_permissions_survive(self):
         ran = []
@@ -222,7 +252,7 @@ class TestLaunch(unittest.TestCase):
     def test_without_the_app_it_starts_the_engine_itself(self):
         started = []
         fake_cli = types.ModuleType("core.cli")
-        fake_cli._spawn_daemon = lambda show=False: started.append(show)
+        fake_cli._spawn_daemon = lambda show=False, via_app=True: started.append(via_app)
         saved = sys.modules.get("core.cli")
         sys.modules["core.cli"] = fake_cli
         try:
@@ -358,7 +388,9 @@ def _fake_subprocess(ran, stdout=""):
     fake = types.SimpleNamespace()
     fake.run = lambda argv, **kwargs: (ran.append(argv)
                                        or types.SimpleNamespace(returncode=0, stdout=stdout))
+    fake.Popen = lambda argv, **kwargs: ran.append(argv) or types.SimpleNamespace(pid=1)
     fake.SubprocessError = Exception
+    fake.DEVNULL = -3
     return fake
 
 
