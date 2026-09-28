@@ -112,8 +112,9 @@ def grab(below: int | None = None) -> bytes | None:
 class Stream:
     """The loop. Holds exactly one frame at a time and forgets it when the work stops."""
 
-    def __init__(self, below=None, fps: float = FPS, idle: float = IDLE):
+    def __init__(self, below=None, fps: float = FPS, idle: float = IDLE, on_change=None):
         self.below = below          # a callable giving the window to look beneath, or None
+        self.on_change = on_change  # told True when the picture starts and False when it ends
         self.fps = fps
         self.idle = idle
         self._frame: bytes | None = None
@@ -159,8 +160,16 @@ class Stream:
             self._frame = None      # the last thing it saw does not outlive the work
             self._stamp = 0.0
 
+    def _announce(self, on: bool) -> None:
+        try:
+            if self.on_change:
+                self.on_change(on)
+        except Exception:
+            log.debug("nobody listening for the picture starting or stopping")
+
     def _loop(self) -> None:
         gap = 1.0 / max(1.0, self.fps)
+        self._announce(True)
         while not self._stop.is_set() and time.monotonic() < self._until:
             start = time.monotonic()
             below = None
@@ -179,3 +188,4 @@ class Stream:
                     self._stamp = time.time()
             self._stop.wait(max(0.0, gap - (time.monotonic() - start)))
         self._drop()
+        self._announce(False)

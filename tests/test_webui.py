@@ -42,7 +42,7 @@ class DeskTests(unittest.TestCase):
         watching = desk.feed.join()
         desk.submit("what time is it")
         kinds = []
-        for _ in range(3):
+        while "answer" not in kinds and len(kinds) < 12:
             kinds.append(json.loads(watching.get(timeout=3))["kind"])
         self.assertIn("answer", kinds)
         self.assertEqual(desk.state()["tasks"][0]["answer"], "It's 21:20.")
@@ -57,6 +57,103 @@ class DeskTests(unittest.TestCase):
         task = desk.state()["tasks"][0]
         self.assertEqual(task["state"], "failed")
         self.assertIn("fell over", task["answer"])
+
+    def test_the_picture_starts_with_the_work_and_stops_with_it(self):
+        started, holding = [], threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(3) or "done")
+        desk.feed.join()                              # a window is open and reading
+        desk.live.touch = lambda: started.append("on")
+        stopped = []
+        desk.live.stop = lambda: stopped.append("off")
+        desk.submit("send a message")
+        self.assertEqual(started, ["on"])
+        holding.set()
+        for _ in range(30):
+            if stopped:
+                break
+            time.sleep(0.05)
+        self.assertEqual(stopped, ["off"])
+
+    def test_a_long_quiet_task_keeps_the_picture_up(self):
+        """Five seconds of silence in the middle of a job is not the end of the job."""
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(10) or "done")
+        desk.feed.join()
+        touched = []
+        desk.live.touch = lambda: touched.append(1)
+        desk.live.stop = lambda: None
+        desk.submit("send a message on whatsapp")
+        time.sleep(4.5)                          # no steps at all in that time
+        self.assertGreaterEqual(len(touched), 3)  # once at the start, then kept alive
+        holding.set()
+
+    def test_hand_control_is_not_kept_alive(self):
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(3) or "done")
+        desk.feed.join()
+        desk.live.stop = lambda: None
+        desk.submit("activate hand control")
+        desk.step("gesture", "Hand control on")
+        touched = []
+        desk.live.touch = lambda: touched.append(1)
+        time.sleep(2.6)
+        holding.set()
+        self.assertEqual(touched, [])
+
+    def test_no_picture_is_taken_when_no_window_is_open(self):
+        """A picture of a screen nobody is looking at is waste, and worse than waste."""
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(2) or "done")
+        touched = []
+        desk.live.touch = lambda: touched.append(1)
+        desk.submit("send a message")
+        desk.step("route", "Using skill 'message_send'")
+        self.assertEqual(touched, [])
+        holding.set()
+
+    def test_hand_control_keeps_the_card_calm(self):
+        """You are driving: nothing goes live and nothing is put in front of your screen."""
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(2) or "done")
+        desk.feed.join()
+        touched, stopped = [], []
+        desk.live.touch = lambda: touched.append(1)
+        desk.live.stop = lambda: stopped.append(1)
+        desk.submit("activate hand control")
+        touched.clear()
+        desk.step("gesture", "Hand control on - point to move")
+        self.assertEqual(touched, [])             # never goes live
+        self.assertTrue(stopped)                  # and puts down anything already showing
+        self.assertTrue(desk.state()["tasks"][0]["quiet"])
+        holding.set()
+
+    def test_the_screen_is_told_the_moment_a_task_turns_quiet(self):
+        """Four seconds of live picture over the screen you are pointing at is three too many."""
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(2) or "done")
+        desk.live.touch = lambda: None
+        desk.live.stop = lambda: None
+        desk.submit("activate hand control")
+        watching = desk.feed.join()
+        desk.step("gesture", "Hand control on")
+        seen = [json.loads(watching.get(timeout=3)) for _ in range(2)]
+        quiet = [m for m in seen if m["kind"] == "task"]
+        self.assertTrue(quiet and quiet[0]["task"]["quiet"])
+        holding.set()
+
+    def test_an_ordinary_step_still_wakes_the_picture(self):
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(2) or "done")
+        desk.feed.join()
+        desk.live.stop = lambda: None
+        touched = []
+        desk.live.touch = lambda: touched.append(1)
+        desk.submit("open my notes")
+        touched.clear()
+        desk.step("route", "Using skill 'open_app'")
+        self.assertEqual(touched, [1])
+        self.assertFalse(desk.state()["tasks"][0]["quiet"])
+        holding.set()
 
     def test_nothing_to_do_is_turned_down(self):
         self.assertIn("error", webui.Desk(lambda t: "x").submit("   "))

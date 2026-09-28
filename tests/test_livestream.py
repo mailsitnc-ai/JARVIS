@@ -125,6 +125,36 @@ class StreamTests(unittest.TestCase):
         self.assertIs(live._thread, first)
 
 
+class TellingTheWindowTests(unittest.TestCase):
+    """The window is raised while there is a picture, and dropped when there isn't."""
+
+    def setUp(self):
+        self.was = livestream.grab
+        self.addCleanup(lambda: setattr(livestream, "grab", self.was))
+        livestream.grab = Fake()
+        self.said = []
+
+    def test_it_says_when_it_starts_and_when_it_ends(self):
+        live = livestream.Stream(fps=40, idle=0.2, on_change=self.said.append)
+        self.addCleanup(live.stop)
+        live.touch()
+        end = time.time() + 3.0
+        while time.time() < end and self.said[-1:] != [False]:
+            time.sleep(0.02)
+        self.assertEqual(self.said, [True, False])
+
+    def test_a_listener_that_throws_does_not_stop_the_picture(self):
+        def cross(_on):
+            raise RuntimeError("no window")
+        live = livestream.Stream(fps=40, idle=1.0, on_change=cross)
+        self.addCleanup(live.stop)
+        live.touch()
+        end = time.time() + 2.0
+        while time.time() < end and live.frame()[0] is None:
+            time.sleep(0.02)
+        self.assertIsNotNone(live.frame()[0])
+
+
 class LookingAtTheRealScreenTests(unittest.TestCase):
     """The parts that only mean anything on a Mac."""
 

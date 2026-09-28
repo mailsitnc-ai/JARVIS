@@ -74,6 +74,63 @@ def wear_the_face() -> None:
         pass                                    # a missing icon is no reason not to open
 
 
+def follow_the_work(window, url: str) -> None:
+    """Keep the window in front for as long as JARVIS is working.
+
+    The live card is no use if the task's own window lands on top of it - ask JARVIS to send a
+    message and Chrome comes up over the whole thing, and you are watching a browser instead of
+    watching JARVIS work. So while there is a picture to show, this window is raised above the
+    others; when the work ends it drops back to being an ordinary window.
+
+    Raised, not focused: nothing is activated and no keystroke is stolen, so whatever JARVIS is
+    driving keeps the keyboard. Hand control never raises it at all - the whole point of hand
+    control is the screen you are pointing at.
+    """
+    import json
+    import threading
+    import urllib.request
+
+    head, _, key = url.partition("/?k=")
+    feed = f"{head}/events?k={key}"
+
+    def note(what: str) -> None:
+        try:
+            log = Path.home() / "Library/Logs/JARVIS-window.log"
+            with log.open("a", encoding="utf-8") as fh:
+                fh.write(f"{time.strftime('%H:%M:%S')} {what}\n")
+        except Exception:
+            pass
+
+    def raise_it(on: bool) -> None:
+        try:
+            window.on_top = bool(on)
+            note(f"raised={on}")
+        except Exception as exc:
+            note(f"on_top={on} FAILED {exc!r}")
+
+    def watch() -> None:
+        note(f"watching {feed.split('?')[0]}")
+        while True:
+            try:
+                with urllib.request.urlopen(feed) as stream:
+                    for raw in stream:
+                        line = raw.decode("utf-8", "replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            message = json.loads(line[5:].strip())
+                        except ValueError:
+                            continue
+                        if message.get("kind") == "watch":
+                            raise_it(message.get("on"))
+            except Exception as exc:
+                note(f"feed dropped: {exc!r}")
+                raise_it(False)        # the engine went away: don't leave the window pinned up
+                time.sleep(3.0)
+
+    threading.Thread(target=watch, name="jarvis-front", daemon=True).start()
+
+
 def open_window(url: str, fullscreen: bool = False) -> int:
     """Show the interface in a native WebKit window. Returns 0 once it has been closed.
 
@@ -85,9 +142,10 @@ def open_window(url: str, fullscreen: bool = False) -> int:
         return in_browser(url, "install pywebview for the proper window: "
                                "python3 -m pip install --user pywebview")
     wear_the_face()
-    webview.create_window("JARVIS", url, fullscreen=fullscreen, maximized=not fullscreen,
-                          width=1440, height=900, background_color="#05070c",
-                          frameless=False, easy_drag=False, text_select=True)
+    window = webview.create_window("JARVIS", url, fullscreen=fullscreen, maximized=not fullscreen,
+                                   width=1440, height=900, background_color="#05070c",
+                                   frameless=False, easy_drag=False, text_select=True)
+    follow_the_work(window, url)
     began = time.monotonic()
     webview.start(gui="cocoa")
     # A window that "closes" in the first moment never opened: the process has no session with the

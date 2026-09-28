@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "ui" / "web"
 PORT = 8766
 KEEP_TASKS = 25          # finished tasks kept, so you can look back at what it did
+# Stages whose work is yours rather than JARVIS's: nothing here goes live, and nothing here puts
+# this window in front of what you are doing.
+QUIET_STAGES = {"gesture"}
 KEEP_STEPS = 60          # steps kept per task: enough to show the work, not a transcript
 
 
@@ -43,6 +46,11 @@ class Feed:
         with self._lock:
             if channel in self.watchers:
                 self.watchers.remove(channel)
+
+    def anyone(self) -> bool:
+        """Is a window actually open and reading? Nothing worth doing for an empty room."""
+        with self._lock:
+            return bool(self.watchers)
 
     def push(self, kind: str, **fields) -> None:
         line = json.dumps({"kind": kind, "at": time.time(), **fields})
@@ -68,7 +76,8 @@ class Desk:
         self.viewer_pid = 0             # the window to look beneath, so it isn't in its own picture
         self._beneath = None
         self._beneath_at = 0.0
-        self.live = livestream.Stream(below=self.under)
+        self.live = livestream.Stream(below=self.under,
+                                      on_change=lambda on: self.feed.push("watch", on=on))
         self.tasks: list[dict] = []
         self.waiting: dict[str, dict] = {}     # approvals the screen has not answered yet
         self.started = time.time()
@@ -82,6 +91,14 @@ class Desk:
         from core import livestream
 
         return livestream.allowed()
+
+    def show(self) -> None:
+        """Start the live picture - but only if there is a window open to show it in.
+
+        Taking a picture of the screen that nobody is looking at is waste at best and worse than
+        waste at worst, so an empty room means no camera."""
+        if self.feed.anyone():
+            self.live.touch()
 
     def under(self):
         """Which window to look beneath. Looked up now and then rather than every frame - it only
@@ -102,18 +119,30 @@ class Desk:
         request = str(text or "").strip()
         if not request:
             return {"error": "nothing to do"}
-        task = {"id": uuid.uuid4().hex[:8], "text": request, "state": "running",
+        task = {"id": uuid.uuid4().hex[:8], "text": request, "state": "running", "quiet": False,
                 "steps": [], "answer": "", "started": time.time(), "finished": 0.0}
         with self._lock:
             self.tasks.insert(0, task)
             del self.tasks[KEEP_TASKS:]
         self.feed.push("task", task=self.brief(task))
-        self.live.touch()               # the picture starts with the work, and only with the work
+        self.show()                     # the picture starts with the work, and only with the work
         threading.Thread(target=self._work, args=(task, spoken), name="jarvis-desk-task",
                          daemon=True).start()
         return self.brief(task)
 
+    def keep_showing(self, task: dict, done: threading.Event) -> None:
+        """A long stretch with nothing to report is still work. Without this the picture times out
+        in the middle of a task and the window drops back behind whatever it is driving - which is
+        the one moment you wanted to be watching."""
+        while not done.wait(2.0):
+            if task.get("quiet") or task["state"] != "running":
+                return
+            self.show()
+
     def _work(self, task: dict, spoken: bool) -> None:
+        done = threading.Event()
+        threading.Thread(target=self.keep_showing, args=(task, done), name="jarvis-keep-showing",
+                         daemon=True).start()
         try:
             answer = str(self.ask(task["text"]) or "").strip() or "Done, sir."
             task["state"] = "done"
@@ -122,6 +151,7 @@ class Desk:
             task["state"] = "failed"
         task["answer"] = answer
         task["finished"] = time.time()
+        done.set()
         with self._lock:
             still = any(t["state"] == "running" for t in self.tasks)
         if not still:
@@ -185,14 +215,27 @@ class Desk:
                 ident = running["id"]
             else:
                 ident = ""
-        # Work asked for from the phone or by voice has no task on this screen, and is exactly what
-        # you cannot otherwise see happening. A step is a sign of life either way.
-        self.live.touch()
+            hush = stage in QUIET_STAGES
+            turned = hush and running is not None and not running.get("quiet")
+            if turned:
+                running["quiet"] = True
+        if hush:
+            # Hand control is not background work: you are driving, in real time, and the last
+            # thing you need is this window in front of the screen you are pointing at. The card
+            # goes quiet and stays quiet for as long as it is running.
+            self.live.stop()
+            if turned:
+                self.feed.push("task", task=self.brief(running))
+        else:
+            # Work asked for from the phone or by voice has no task on this screen, and is exactly
+            # what you cannot otherwise see happening. A step is a sign of life either way.
+            self.show()
         self.feed.push("step", id=ident, stage=stage, text=text)
 
     def brief(self, task: dict) -> dict:
         return {"id": task["id"], "text": task["text"], "state": task["state"],
                 "answer": task["answer"], "steps": task["steps"][-KEEP_STEPS:],
+                "quiet": bool(task.get("quiet")),
                 "started": task["started"], "finished": task["finished"]}
 
     # ---- what the panels show --------------------------------------------------------------------

@@ -556,7 +556,7 @@ async function refresh() {
     paintTasks();
     if (!primed) { primed = true; primeFeed(s.tasks || []); }
     else (s.tasks || []).forEach(t => noteTask(t, true));   /* keep up, quietly: the stream speaks */
-    const busyTask = [...tasks.values()].find(t => t.state === 'running');
+    const busyTask = [...tasks.values()].find(t => t.state === 'running' && !t.quiet);
     if (busyTask) goLive(busyTask);
     else if (!(s.live || {}).on) goCalm();
     const live = s.live || {};
@@ -583,8 +583,10 @@ function listen() {
       tasks.set(m.task.id, m.task);
       paintTasks();
       noteTask(m.task);
-      if (m.task.state === 'running') goLive(m.task);
-      else if (![...tasks.values()].some(t => t.state === 'running')) goCalm();
+      /* quiet: hand control. You are driving - the card stays a list and the window stays put. */
+      if (m.task.state === 'running' && !m.task.quiet) goLive(m.task);
+      else if (m.task.quiet ||
+               ![...tasks.values()].some(t => t.state === 'running' && !t.quiet)) goCalm();
       if ($('sheet').classList.contains('show') && $('sheet').dataset.id === m.task.id) {
         openTask(m.task.id);
       }
