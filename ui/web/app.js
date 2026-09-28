@@ -477,6 +477,65 @@ function primeFeed(all) {
   }
 }
 
+/* ---- live, while it works ------------------------------------------------------------------
+   The card has two faces. Working, it is a window onto the thing actually happening; finished, it
+   is the list again. The picture is a motion-JPEG stream straight from memory - when the work ends
+   the server closes it and the last frame goes with it, so there is nothing to delete afterwards
+   because nothing was ever kept. */
+
+let liveOn = false, liveTask = '', liveSince = 0, liveTicker = 0;
+
+function goLive(task) {
+  const id = task ? task.id : 'loose';
+  if (liveOn && liveTask === id) return;      /* already watching this one */
+  const fresh = !liveOn;
+  liveTask = id;
+  liveSince = (task && task.started) ? task.started * 1000 : Date.now();
+  $('doing').textContent = task ? task.text : 'Working…';
+  $('recent').innerHTML = '';
+  if (fresh) {
+    liveOn = true;
+    $('activity').hidden = true;
+    $('watch').hidden = false;
+    $('onair').classList.add('on');
+    $('nosignal').classList.remove('gone');
+    $('nosignal').textContent = 'Waiting for the picture…';
+    const feed = $('livefeed');
+    feed.classList.remove('on');
+    feed.onload = () => { feed.classList.add('on'); $('nosignal').classList.add('gone'); };
+    feed.onerror = () => { feed.classList.remove('on'); $('nosignal').classList.remove('gone'); };
+    feed.src = '/live?k=' + KEY + '&t=' + Date.now();
+    clearInterval(liveTicker);
+    liveTicker = setInterval(() => {
+      const s = Math.max(0, Math.round((Date.now() - liveSince) / 1000));
+      $('elapsed').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }, 500);
+  }
+}
+
+function goCalm() {
+  if (!liveOn) return;
+  liveOn = false; liveTask = '';
+  clearInterval(liveTicker);
+  const feed = $('livefeed');
+  feed.onload = feed.onerror = null;
+  feed.src = '';                      /* closes the stream from this end too */
+  feed.classList.remove('on');
+  $('watch').hidden = true;
+  $('activity').hidden = false;
+  $('onair').classList.remove('on');
+  $('activity').scrollTop = $('activity').scrollHeight;
+}
+
+function liveStep(text) {
+  if (!liveOn) return;
+  const box = $('recent');
+  const row = document.createElement('div');
+  row.textContent = text;
+  box.appendChild(row);
+  while (box.children.length > 3) box.removeChild(box.firstChild);
+}
+
 function clearFeed() {
   const box = $('activity');
   box.dataset.live = 'no';
@@ -497,8 +556,17 @@ async function refresh() {
     paintTasks();
     if (!primed) { primed = true; primeFeed(s.tasks || []); }
     else (s.tasks || []).forEach(t => noteTask(t, true));   /* keep up, quietly: the stream speaks */
-    $('livepip').classList.toggle('on',
-      [...tasks.values()].some(t => t.state === 'running'));
+    const busyTask = [...tasks.values()].find(t => t.state === 'running');
+    if (busyTask) goLive(busyTask);
+    else if (!(s.live || {}).on) goCalm();
+    const live = s.live || {};
+    if (live.trouble && liveOn && !$('livefeed').classList.contains('on')) {
+      $('nosignal').textContent = live.trouble;
+    }
+    /* A picture of the desktop and nothing else is worse than being told why. */
+    $('blind').textContent = 'Only the desktop is visible: add JARVIS to System Settings > '
+      + 'Privacy & Security > Screen Recording to watch it work in other windows.';
+    $('blind').classList.toggle('gone', live.allowed !== false);
     $('onlinedot').classList.remove('off');
     $('online').textContent = 'ONLINE';
   } catch (e) {
@@ -515,6 +583,8 @@ function listen() {
       tasks.set(m.task.id, m.task);
       paintTasks();
       noteTask(m.task);
+      if (m.task.state === 'running') goLive(m.task);
+      else if (![...tasks.values()].some(t => t.state === 'running')) goCalm();
       if ($('sheet').classList.contains('show') && $('sheet').dataset.id === m.task.id) {
         openTask(m.task.id);
       }
@@ -528,7 +598,11 @@ function listen() {
       }
       /* work started from the phone or by voice has no task on this screen, and is exactly the
          kind of thing this card exists to show - so the line goes up either way */
-      if (m.stage !== QUIET_STAGE) activity('', m.text, m.id);
+      if (m.stage !== QUIET_STAGE) {
+        activity('', m.text, m.id);
+        if (!liveOn && !m.id) goLive(null);   /* asked from the phone: still worth watching */
+        liveStep(m.text);
+      }
       want = 0.9;
     } else if (m.kind === 'answer') {
       say(m.text);
@@ -543,7 +617,7 @@ function listen() {
     } else if (m.kind === 'confirmed') {
       if ($('permit').dataset.id === m.id) $('permit').classList.remove('show');
     } else if (m.kind === 'reset') {
-      tasks.clear(); paintTasks(); clearFeed();
+      tasks.clear(); paintTasks(); clearFeed(); goCalm();
       $('saying').classList.remove('show');
       say('Clean slate, sir.');
     } else if (m.kind === 'voice') {

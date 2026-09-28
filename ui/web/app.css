@@ -124,12 +124,48 @@ main {
 .rows .state.off { color: var(--hot); }
 
 /* ---- the activity feed: the running commentary, always there, never in the way ----------- */
-.live {
-  width: 7px; height: 7px; border-radius: 50%;
-  background: rgba(120, 190, 255, .28);
+.onair {
+  display: none; align-items: center; gap: 6px;
+  font-size: 10px; letter-spacing: .22em; color: #ffb4b4;
 }
-.live.on { background: var(--blue); box-shadow: 0 0 10px var(--blue);
-           animation: pulse 1.1s ease-in-out infinite; }
+.onair.on { display: flex; }
+.onair .live { width: 7px; height: 7px; border-radius: 50%; background: var(--bad);
+               box-shadow: 0 0 10px var(--bad); animation: pulse 1.1s ease-in-out infinite; }
+
+/* ---- the live picture, while the work is happening --------------------------------------- */
+/* `hidden` is only a default, and any `display` at all beats it - so say it here too. */
+.cardbody[hidden] { display: none; }
+.watch { display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
+.screen {
+  position: relative; width: 100%; aspect-ratio: 16 / 10; flex: 0 1 auto; min-height: 0;
+  border: 1px solid rgba(120, 190, 255, .28); border-radius: 9px; overflow: hidden;
+  background: rgba(4, 10, 20, .75);
+  box-shadow: inset 0 0 26px rgba(0, 0, 0, .6), 0 0 22px rgba(20, 80, 150, .25);
+}
+.screen img { width: 100%; height: 100%; object-fit: cover; display: none; }
+.screen img.on { display: block; }
+.nosignal {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 0 14px;
+  text-align: center; font-size: 11px; line-height: 1.5; color: var(--quiet);
+}
+.nosignal.gone { display: none; }
+
+.doingline { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.doing { font-size: 13px; color: var(--ink); }
+.elapsed { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; flex: none; }
+.recent { display: flex; flex-direction: column; gap: 4px;
+          flex: 0 1 auto; min-height: 0; overflow: hidden; }
+.recent div { font-size: 12px; color: var(--quiet); white-space: nowrap;
+              overflow: hidden; text-overflow: ellipsis; }
+.recent div:last-child { color: var(--cyan); }
+.notkept { flex: none; margin-top: auto; padding-top: 6px; font-size: 10px; letter-spacing: .04em;
+           color: rgba(111, 136, 168, .75); }
+.blind {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 7px 10px;
+  font-size: 10px; line-height: 1.45; color: #ffd2a8;
+  background: linear-gradient(transparent, rgba(60, 30, 5, .92) 40%);
+}
+.blind.gone { display: none; }
 
 .feed .line {
   display: flex; gap: 10px; padding: 6px 0; font-size: 12px;

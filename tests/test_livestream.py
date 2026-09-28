@@ -1,0 +1,148 @@
+"""The live picture: it runs only while there is work, and it keeps nothing when there isn't."""
+import sys
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core import livestream  # noqa: E402
+
+
+class Fake:
+    """Stands in for the screen. Counts how often it was asked and what it was asked to look under."""
+
+    def __init__(self, answer=b"jpeg-bytes"):
+        self.answer = answer
+        self.taken = 0
+        self.beneath = []
+
+    def __call__(self, below=None):
+        self.taken += 1
+        self.beneath.append(below)
+        return self.answer
+
+
+class StreamTests(unittest.TestCase):
+    def setUp(self):
+        self.was = livestream.grab
+        self.addCleanup(lambda: setattr(livestream, "grab", self.was))
+
+    def stream(self, camera, **kwargs):
+        livestream.grab = camera
+        live = livestream.Stream(fps=40, idle=kwargs.pop("idle", 1.0), **kwargs)
+        self.addCleanup(live.stop)
+        return live
+
+    def settle(self, test, limit=2.0):
+        end = time.time() + limit
+        while time.time() < end and not test():
+            time.sleep(0.02)
+        return test()
+
+    def test_nothing_is_taken_until_there_is_work(self):
+        camera = Fake()
+        live = self.stream(camera)
+        time.sleep(0.15)
+        self.assertEqual(camera.taken, 0)
+        self.assertFalse(live.running())
+        self.assertIsNone(live.frame()[0])
+
+    def test_work_starts_it_and_a_frame_arrives(self):
+        camera = Fake()
+        live = self.stream(camera)
+        live.touch()
+        self.assertTrue(self.settle(lambda: live.frame()[0] is not None))
+        frame, stamp = live.frame()
+        self.assertEqual(frame, b"jpeg-bytes")
+        self.assertGreater(stamp, 0)
+
+    def test_stopping_drops_the_last_frame(self):
+        """Nothing to delete afterwards, because nothing outlives the work."""
+        live = self.stream(Fake())
+        live.touch()
+        self.assertTrue(self.settle(lambda: live.frame()[0] is not None))
+        live.stop()
+        self.assertIsNone(live.frame()[0])
+        self.assertEqual(live.frame()[1], 0.0)
+
+    def test_it_stops_by_itself_once_nothing_is_happening(self):
+        live = self.stream(Fake(), idle=0.2)
+        live.touch()
+        self.assertTrue(self.settle(lambda: live.running()))
+        self.assertTrue(self.settle(lambda: not live.running(), limit=3.0))
+        self.assertIsNone(live.frame()[0])
+
+    def test_more_work_keeps_it_going(self):
+        live = self.stream(Fake(), idle=0.3)
+        live.touch()
+        for _ in range(4):
+            time.sleep(0.12)
+            live.touch()
+        self.assertTrue(live.running())
+
+    def test_it_looks_beneath_the_window_it_is_told_about(self):
+        camera = Fake()
+        live = self.stream(camera, below=lambda: 4242)
+        live.touch()
+        self.assertTrue(self.settle(lambda: camera.taken > 0))
+        self.assertEqual(camera.beneath[0], 4242)
+
+    def test_a_window_it_cannot_find_is_not_fatal(self):
+        camera = Fake()
+
+        def blow_up():
+            raise RuntimeError("no window server")
+        live = self.stream(camera, below=blow_up)
+        live.touch()
+        self.assertTrue(self.settle(lambda: camera.taken > 0))
+        self.assertIsNone(camera.beneath[0])
+
+    def test_a_camera_that_gives_nothing_says_so_and_keeps_going(self):
+        live = self.stream(Fake(answer=None))
+        live.touch()
+        self.assertTrue(self.settle(lambda: bool(live.trouble)))
+        self.assertTrue(live.running())
+        self.assertIsNone(live.frame()[0])
+
+    def test_trouble_clears_when_the_picture_comes_back(self):
+        camera = Fake(answer=None)
+        live = self.stream(camera)
+        live.touch()
+        self.assertTrue(self.settle(lambda: bool(live.trouble)))
+        camera.answer = b"jpeg-bytes"
+        self.assertTrue(self.settle(lambda: live.trouble == ""))
+
+    def test_starting_twice_does_not_make_two_of_it(self):
+        live = self.stream(Fake())
+        live.touch()
+        self.assertTrue(self.settle(lambda: live.running()))
+        first = live._thread
+        live.touch()
+        live.start()
+        self.assertIs(live._thread, first)
+
+
+class LookingAtTheRealScreenTests(unittest.TestCase):
+    """The parts that only mean anything on a Mac."""
+
+    def test_permission_is_a_yes_no_or_not_applicable(self):
+        self.assertIn(livestream.allowed(), (True, False, None))
+
+    def test_no_window_belongs_to_a_process_that_is_not_there(self):
+        self.assertIsNone(livestream.window_of(0x7FFFFFFF))
+
+    def test_a_frame_is_jpeg_and_is_handed_over_not_stored(self):
+        if sys.platform != "darwin":
+            self.skipTest("macOS only")
+        frame = livestream.grab()
+        if frame is None:
+            self.skipTest("this machine won't give us a picture")
+        self.assertTrue(frame.startswith(b"\xff\xd8"))      # JPEG, in memory, not a path
+        self.assertGreater(len(frame), 500)
+
+
+if __name__ == "__main__":
+    unittest.main()

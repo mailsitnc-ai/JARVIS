@@ -31,8 +31,26 @@
     </article>
 
     <article class="card" id="activitycard">
-      <div class="cardhead"><h2>ACTIVITY</h2><span class="live" id="livepip"></span></div>
+      <div class="cardhead">
+        <h2>ACTIVITY</h2>
+        <span class="onair" id="onair"><span class="live"></span>LIVE</span>
+      </div>
+
       <div class="cardbody feed" id="activity"><p class="quiet">Nothing has happened yet.</p></div>
+
+      <div class="cardbody watch" id="watch" hidden>
+        <div class="screen">
+          <img id="livefeed" alt="">
+          <p class="nosignal" id="nosignal">Waiting for the picture…</p>
+          <p class="blind gone" id="blind"></p>
+        </div>
+        <div class="doingline">
+          <span class="doing" id="doing"></span><span class="elapsed" id="elapsed">0:00</span>
+        </div>
+        <div class="recent" id="recent"></div>
+        <p class="notkept">Live only — nothing here is recorded, saved or shown to the assistant.</p>
+      </div>
+
       <button class="cardfoot" id="showlatest">OPEN THE LATEST <span>›</span></button>
     </article>
   </section>

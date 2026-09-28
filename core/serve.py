@@ -181,6 +181,7 @@ class Headless:
         try:
             self.viewer = subprocess.Popen(argv, cwd=str(ROOT), stdin=subprocess.DEVNULL,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.watch_over(self.viewer.pid)
             return True
         except Exception:
             log.exception("couldn't open the interface")
@@ -219,11 +220,21 @@ class Headless:
             return False
         return done.returncode == 0
 
+    @staticmethod
+    def watch_over(pid: int) -> None:
+        """Tell the interface whose window it is in, so the live picture is taken from under it."""
+        try:
+            from core import webui
+            webui.watching(pid)
+        except Exception:
+            pass
+
     def summon(self) -> None:
         """Ctrl+Shift+J. Bring the interface up - or back, if it was closed."""
         alive = self.viewer is not None and self.viewer.poll() is None
         pid = self.viewer.pid if alive else self.viewer_pid()
         if pid and self.front(pid):
+            self.watch_over(pid)
             return
         self.desk_open()
 

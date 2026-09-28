@@ -63,10 +63,38 @@ class Desk:
         self.settings = settings
         self.speak = speak
         self.feed = Feed()
+        from core import livestream
+
+        self.viewer_pid = 0             # the window to look beneath, so it isn't in its own picture
+        self._beneath = None
+        self._beneath_at = 0.0
+        self.live = livestream.Stream(below=self.under)
         self.tasks: list[dict] = []
         self.waiting: dict[str, dict] = {}     # approvals the screen has not answered yet
         self.started = time.time()
         self._lock = threading.Lock()
+
+    @staticmethod
+    def allowed_to_watch():
+        """Whether macOS will show us other apps' windows. Without it the picture is real but
+        nearly empty - the desktop and the menu bar and nothing that is actually happening - which
+        is worse than saying so plainly."""
+        from core import livestream
+
+        return livestream.allowed()
+
+    def under(self):
+        """Which window to look beneath. Looked up now and then rather than every frame - it only
+        changes when the window is closed and opened again."""
+        from core import livestream
+
+        if not self.viewer_pid:
+            return None
+        now = time.monotonic()
+        if self._beneath is None or now - self._beneath_at > 5.0:
+            self._beneath = livestream.window_of(self.viewer_pid)
+            self._beneath_at = now
+        return self._beneath
 
     # ---- work ------------------------------------------------------------------------------------
     def submit(self, text: str, spoken: bool = False) -> dict:
@@ -80,6 +108,7 @@ class Desk:
             self.tasks.insert(0, task)
             del self.tasks[KEEP_TASKS:]
         self.feed.push("task", task=self.brief(task))
+        self.live.touch()               # the picture starts with the work, and only with the work
         threading.Thread(target=self._work, args=(task, spoken), name="jarvis-desk-task",
                          daemon=True).start()
         return self.brief(task)
@@ -93,6 +122,10 @@ class Desk:
             task["state"] = "failed"
         task["answer"] = answer
         task["finished"] = time.time()
+        with self._lock:
+            still = any(t["state"] == "running" for t in self.tasks)
+        if not still:
+            self.live.stop()            # done: the loop ends and the last frame goes with it
         self.feed.push("task", task=self.brief(task))
         self.feed.push("answer", id=task["id"], text=answer)
         if spoken and self.speak:
@@ -136,6 +169,7 @@ class Desk:
         """Ctrl+Shift+R: wipe the screen and the short conversation memory both."""
         with self._lock:
             self.tasks.clear()
+        self.live.stop()
         self.feed.push("reset")
 
     def step(self, stage: str, message: str) -> None:
@@ -151,6 +185,9 @@ class Desk:
                 ident = running["id"]
             else:
                 ident = ""
+        # Work asked for from the phone or by voice has no task on this screen, and is exactly what
+        # you cannot otherwise see happening. A step is a sign of life either way.
+        self.live.touch()
         self.feed.push("step", id=ident, stage=stage, text=text)
 
     def brief(self, task: dict) -> dict:
@@ -166,6 +203,8 @@ class Desk:
             tasks = [self.brief(t) for t in self.tasks]
         return {"systems": self.systems(), "awareness": self.awareness(platform),
                 "memory": self.memory(), "tasks": tasks,
+                "live": {"on": self.live.running(), "trouble": self.live.trouble,
+                         "allowed": self.allowed_to_watch()},
                 "up_for": int(time.time() - self.started)}
 
     def systems(self) -> list[dict]:
@@ -299,7 +338,41 @@ class Server:
                     return self._send(200, json.dumps(desk.state()), "application/json")
                 if route == "/events":
                     return self._stream()
+                if route == "/live":
+                    return self._watch()
                 return self._send(404, "no such page")
+
+            def _watch(self):
+                """The live picture, as motion JPEG - an <img> can show it with no help from us.
+
+                Frames are handed straight from memory to this socket and never written down. When
+                the work stops the loop stops, the response ends, and the picture in the card goes
+                with it."""
+                self.send_response(200)
+                self.send_header("Content-Type",
+                                 "multipart/x-mixed-replace; boundary=jarvisframe")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                sent = 0.0
+                quiet = time.time()
+                try:
+                    while desk.live.running():
+                        frame, stamp = desk.live.frame()
+                        if frame and stamp > sent:
+                            sent, quiet = stamp, time.time()
+                            self.wfile.write(b"--jarvisframe\r\nContent-Type: image/jpeg\r\n"
+                                             b"Content-Length: " + str(len(frame)).encode()
+                                             + b"\r\n\r\n" + frame + b"\r\n")
+                            self.wfile.flush()
+                        elif time.time() - quiet > 20:
+                            break               # nothing to show and nothing coming
+                        time.sleep(0.08)
+                    self.wfile.write(b"--jarvisframe--\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
 
             def _stream(self):
                 """Server-sent events: the page watches JARVIS work, line by line."""
@@ -423,3 +496,11 @@ def step(stage: str, message: str) -> None:
     """A line of the engine's working-out, shown under whatever task is running."""
     if running():
         _ACTIVE.desk.step(stage, message)
+
+
+def watching(pid: int) -> None:
+    """Whose window the interface is in, so the live picture is taken from beneath it rather than
+    showing this window inside itself, forever."""
+    if running():
+        _ACTIVE.desk.viewer_pid = int(pid or 0)
+        _ACTIVE.desk._beneath = None
