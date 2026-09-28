@@ -209,8 +209,11 @@ def cmd_shortcuts(_args) -> int:
              "reset": "clears the screen and the conversation"}
     for role, how in found.items():
         state = how.get("state", "?")
-        mark = "ok  " if state == "heard" else "FAIL"
+        mark = "ok  " if state == "heard" else ("??  " if state.startswith("listening") else "FAIL")
         print(f"  [{mark}] {how.get('keys', ''):<16} {means.get(role, role)} - {state}")
+    if reply.get("note"):
+        print(f"\n{reply['note']}")
+        return 1
     if not reply.get("ok"):
         print("\nA shortcut that registers but never arrives means macOS isn't passing keys on:")
         print("  System Settings > Privacy & Security > Input Monitoring - switch JARVIS on,")

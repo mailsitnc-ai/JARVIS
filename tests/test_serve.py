@@ -200,6 +200,7 @@ class ShortcutCheckTests(unittest.TestCase):
         self.was = oslayer.key_press
         self.addCleanup(lambda: setattr(oslayer, "key_press", self.was))
         self.headless = serve.Headless(Settings())
+        self.headless.may_press = staticmethod(lambda: True)
         self.pressed = []
 
     def press(self, arrives=True):
@@ -242,6 +243,32 @@ class ShortcutCheckTests(unittest.TestCase):
         out = self.headless.shortcut_check(wait=0.1)
         self.assertFalse(out["ok"])
         self.assertEqual(out["shortcuts"]["summon"]["state"], "couldn't press it to find out")
+
+    def test_it_does_not_call_a_shortcut_broken_when_it_cannot_press_keys(self):
+        """Listening is Input Monitoring; pressing is Accessibility. Missing the second must not
+        make a working shortcut look broken."""
+        self.press(arrives=False)
+        self.headless.may_press = staticmethod(lambda: False)
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon")]
+        out = self.headless.shortcut_check(wait=0.1)
+        self.assertEqual(out["shortcuts"]["summon"]["state"],
+                         "listening, but I can't press keys to check it")
+        self.assertIn("Accessibility", out["note"])
+        self.assertEqual(self.pressed, [])              # and it didn't waste a keystroke trying
+
+    def test_a_listener_that_never_started_still_says_so_when_blind(self):
+        self.headless.may_press = staticmethod(lambda: False)
+        self.headless.listeners = [Listener("ctrl+shift+r", "reset", error="no Input Monitoring")]
+        out = self.headless.shortcut_check(wait=0.1)
+        self.assertIn("no Input Monitoring", out["shortcuts"]["reset"]["state"])
+
+    def test_with_both_permissions_there_is_no_note(self):
+        self.press(arrives=True)
+        self.headless.may_press = staticmethod(lambda: True)
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon")]
+        out = self.headless.shortcut_check(wait=0.5)
+        self.assertTrue(out["ok"])
+        self.assertNotIn("note", out)
 
     def test_every_shortcut_is_checked(self):
         self.press(arrives=True)

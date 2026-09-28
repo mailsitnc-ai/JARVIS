@@ -308,6 +308,16 @@ class Headless:
                              name="jarvis-shortcuts", daemon=True).start()
         return failed
 
+    @staticmethod
+    def may_press() -> bool | None:
+        """May this process press keys? None if there is no way to tell (not a Mac)."""
+        try:
+            import HIServices
+
+            return bool(HIServices.AXIsProcessTrusted())
+        except Exception:
+            return None
+
     def shortcut_check(self, wait: float = 2.0) -> dict:
         """Are the global shortcuts really arriving? Press each one and see whether it comes back.
 
@@ -318,12 +328,18 @@ class Headless:
         from core import oslayer
         from window_manager.hotkey import HotkeyListener
 
+        # Two permissions, not one. Listening for a shortcut is Input Monitoring; pressing one to
+        # find out whether it works is Accessibility. Without the second we can still say what is
+        # listening - we just cannot prove it, and must not report a working shortcut as broken.
+        blind = self.may_press() is False
         found = {}
         for listener in self.listeners:
             spec, role = listener.spec, getattr(listener, "role", listener.spec)
             state = "heard"
             if listener.error:
                 state = f"not listening: {listener.error}"
+            elif blind:
+                state = "listening, but I can't press keys to check it"
             else:
                 mods, main = HotkeyListener.parse_spec(spec)
                 before = self.heard.get(spec, 0)
@@ -346,7 +362,12 @@ class Headless:
                             break
                         state = "pressed, never arrived"
             found[role] = {"keys": spec, "state": state}
-        return {"ok": all(f["state"] == "heard" for f in found.values()), "shortcuts": found}
+        answer = {"ok": all(f["state"] == "heard" for f in found.values()), "shortcuts": found}
+        if blind:
+            answer["note"] = ("Add JARVIS to System Settings > Privacy & Security > Accessibility "
+                              "as well - it is what lets me press a key, raise my own window and "
+                              "move the mouse. Input Monitoring only covers listening.")
+        return answer
 
     def voice(self) -> None:
         """Say "Jarvis, ..." out loud, as before - the ear is the engine's, not the window's."""
