@@ -332,6 +332,9 @@ class Headless:
         # find out whether it works is Accessibility. Without the second we can still say what is
         # listening - we just cannot prove it, and must not report a working shortcut as broken.
         blind = self.may_press() is False
+        # A tap keeps working after the permission behind it is taken away - until the next restart,
+        # when it silently doesn't. Worth saying out loud while there is still something to see.
+        withdrawn = HotkeyListener.input_monitoring() not in (0, None)
         found = {}
         for listener in self.listeners:
             spec, role = listener.spec, getattr(listener, "role", listener.spec)
@@ -363,6 +366,12 @@ class Headless:
                         state = "pressed, never arrived"
             found[role] = {"keys": spec, "state": state}
         answer = {"ok": all(f["state"] == "heard" for f in found.values()), "shortcuts": found}
+        if withdrawn and not any("not listening" in f["state"] for f in found.values()):
+            answer["ok"] = False
+            answer["note"] = ("These are listening on a permission that has since been taken away, "
+                              "and will stop the next time JARVIS restarts. Put JARVIS back into "
+                              "System Settings > Privacy & Security > Input Monitoring.")
+            return answer
         if blind:
             answer["note"] = ("Add JARVIS to System Settings > Privacy & Security > Accessibility "
                               "as well - it is what lets me press a key, raise my own window and "

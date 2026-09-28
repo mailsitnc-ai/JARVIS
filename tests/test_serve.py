@@ -199,6 +199,11 @@ class ShortcutCheckTests(unittest.TestCase):
         self.oslayer = oslayer
         self.was = oslayer.key_press
         self.addCleanup(lambda: setattr(oslayer, "key_press", self.was))
+        import window_manager.hotkey as hotkey
+
+        was = hotkey.HotkeyListener.input_monitoring
+        hotkey.HotkeyListener.input_monitoring = staticmethod(lambda: 0)
+        self.addCleanup(lambda: setattr(hotkey.HotkeyListener, "input_monitoring", was))
         self.headless = serve.Headless(Settings())
         self.headless.may_press = staticmethod(lambda: True)
         self.pressed = []
@@ -261,6 +266,19 @@ class ShortcutCheckTests(unittest.TestCase):
         self.headless.listeners = [Listener("ctrl+shift+r", "reset", error="no Input Monitoring")]
         out = self.headless.shortcut_check(wait=0.1)
         self.assertIn("no Input Monitoring", out["shortcuts"]["reset"]["state"])
+
+    def test_a_permission_taken_away_is_reported_before_the_next_restart(self):
+        """The tap outlives the permission, so the failure would otherwise be days away."""
+        import window_manager.hotkey as hotkey
+
+        was = hotkey.HotkeyListener.input_monitoring
+        hotkey.HotkeyListener.input_monitoring = staticmethod(lambda: 1)
+        self.addCleanup(lambda: setattr(hotkey.HotkeyListener, "input_monitoring", was))
+        self.press(arrives=True)
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon")]
+        out = self.headless.shortcut_check(wait=0.2)
+        self.assertFalse(out["ok"])
+        self.assertIn("taken away", out["note"])
 
     def test_with_both_permissions_there_is_no_note(self):
         self.press(arrives=True)
