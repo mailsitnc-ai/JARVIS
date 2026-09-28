@@ -15,6 +15,7 @@ function fit() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = box.width * dpr; canvas.height = box.height * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fitPlate();
 }
 addEventListener('resize', fit);
 
@@ -27,11 +28,68 @@ function ring(cx, cy, r, from, to, width, colour, glow) {
 }
 
 /* ---- the reactor itself ------------------------------------------------------------------
-   A real one: a ring of ten wound coils in a housing, an inner ring, and a white-hot core with
-   the triangle in it. Everything around it - the dotted ring, the ticks, the two arcs facing each
-   other, the chevrons on the axis - is the instrument panel it sits in. */
+   Sixteen wound coils in a knurled housing, a counter-turning inner ring inside them, a ring of
+   cells reading round the rim, and a white-hot core. The parts that never move are painted once
+   onto a second canvas and stamped down each frame - there is a lot of fine detail here and an
+   8 GB machine should not be redrawing all of it sixty times a second. */
 
-const COILS = 10;
+const COILS = 16, CELLS = 72, INNER = 24;
+const plate = document.createElement('canvas');
+
+function paintPlate(g, w, h) {
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.42;
+  const line = (a, from, to, width, colour) => {
+    g.beginPath();
+    g.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
+    g.lineTo(cx + Math.cos(a) * to, cy + Math.sin(a) * to);
+    g.lineWidth = width; g.strokeStyle = colour; g.stroke();
+  };
+  const circle = (r, width, colour) => {
+    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.lineWidth = width; g.strokeStyle = colour; g.stroke();
+  };
+
+  /* knurling round the outside of the housing */
+  for (let i = 0; i < 144; i++) {
+    const a = (i / 144) * Math.PI * 2, deep = i % 6 === 0;
+    line(a, R * 0.795, R * (deep ? 0.845 : 0.826), deep ? 1.1 : 0.7,
+         `rgba(150,205,255,${deep ? 0.30 : 0.15})`);
+  }
+  circle(R * 0.79, 1.1, 'rgba(150,210,255,0.28)');
+  circle(R * 0.849, 0.8, 'rgba(150,210,255,0.16)');
+
+  /* the housing itself, with a light on it from above */
+  const metal = g.createLinearGradient(cx, cy - R * 0.78, cx, cy + R * 0.78);
+  metal.addColorStop(0, 'rgba(78,140,205,0.42)');
+  metal.addColorStop(0.5, 'rgba(22,54,100,0.34)');
+  metal.addColorStop(1, 'rgba(10,26,52,0.46)');
+  g.beginPath(); g.arc(cx, cy, R * 0.775, 0, Math.PI * 2);
+  g.arc(cx, cy, R * 0.685, 0, Math.PI * 2, true);
+  g.fillStyle = metal; g.fill();
+  circle(R * 0.775, 1.3, 'rgba(165,220,255,0.40)');
+  circle(R * 0.685, 1.0, 'rgba(165,220,255,0.26)');
+
+  /* hairlines the coils are seated between */
+  circle(R * 0.665, 0.8, 'rgba(150,210,255,0.20)');
+  circle(R * 0.415, 0.8, 'rgba(150,210,255,0.20)');
+
+  /* the bezel around the core */
+  for (let i = 0; i < 96; i++) {
+    const a = (i / 96) * Math.PI * 2;
+    line(a, R * 0.286, R * (i % 4 === 0 ? 0.312 : 0.301), i % 4 === 0 ? 1.0 : 0.6,
+         `rgba(160,215,255,${i % 4 === 0 ? 0.34 : 0.17})`);
+  }
+  circle(R * 0.282, 1.0, 'rgba(160,215,255,0.30)');
+}
+
+function fitPlate() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  plate.width = canvas.width; plate.height = canvas.height;
+  const g = plate.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  paintPlate(g, canvas.clientWidth, canvas.clientHeight);
+}
 
 function wedge(cx, cy, inner, outer, a0, a1) {
   ctx.beginPath();
@@ -41,57 +99,110 @@ function wedge(cx, cy, inner, outer, a0, a1) {
 }
 
 function coils(cx, cy, inner, outer, heat) {
-  const gap = 0.055;
+  const gap = 0.036;
   for (let i = 0; i < COILS; i++) {
     const a0 = (i / COILS) * Math.PI * 2 - Math.PI / 2 + gap;
     const a1 = ((i + 1) / COILS) * Math.PI * 2 - Math.PI / 2 - gap;
-    const lit = 0.34 + 0.55 * Math.max(0, Math.sin(spin * 4 - i * 0.63));
+    const lit = 0.30 + 0.60 * Math.max(0, Math.sin(spin * 3.4 - i * 0.40));
 
     const body = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
-    body.addColorStop(0, `rgba(96,190,255,${(0.30 + lit * 0.34) * heat})`);
-    body.addColorStop(1, `rgba(18,52,102,${0.42 * heat})`);
+    body.addColorStop(0, `rgba(16,46,92,${0.62 * heat})`);
+    body.addColorStop(0.55, `rgba(70,158,232,${(0.20 + lit * 0.26) * heat})`);
+    body.addColorStop(1, `rgba(120,205,255,${(0.16 + lit * 0.30) * heat})`);
     wedge(cx, cy, inner, outer, a0, a1);
     ctx.fillStyle = body; ctx.fill();
-    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(150,215,255,${0.30 + lit * 0.30})`;
+    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = `rgba(150,215,255,${0.22 + lit * 0.26})`;
     ctx.stroke();
 
-    /* the windings: turns of wire around the post, so they follow the curve of the coil */
-    const turns = 6;
-    for (let t = 1; t < turns; t++) {
-      const r = inner + ((outer - inner) * t) / turns;
-      ctx.beginPath(); ctx.arc(cx, cy, r, a0 + 0.012, a1 - 0.012);
-      ctx.lineWidth = 0.8;
-      ctx.strokeStyle = `rgba(175,225,255,${(0.10 + lit * 0.20) * heat})`;
+    /* the turns of wire, following the curve of the coil */
+    for (let t = 1; t < 9; t++) {
+      const r = inner + ((outer - inner) * t) / 9;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0 + 0.010, a1 - 0.010);
+      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = `rgba(185,230,255,${(0.07 + lit * 0.15) * heat})`;
       ctx.stroke();
     }
+    /* the bright cap where the coil meets the housing */
+    ctx.beginPath(); ctx.arc(cx, cy, outer - 1.4, a0 + 0.016, a1 - 0.016);
+    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = `rgba(160,225,255,${(0.20 + lit * 0.55) * heat})`;
+    ctx.shadowBlur = 9 * lit; ctx.shadowColor = 'rgba(110,200,255,0.8)';
+    ctx.stroke(); ctx.shadowBlur = 0;
+  }
+}
+
+function innerRing(cx, cy, inner, outer, heat) {
+  for (let i = 0; i < INNER; i++) {
+    const a0 = (i / INNER) * Math.PI * 2 + spin * 0.9 + 0.028;
+    const a1 = ((i + 1) / INNER) * Math.PI * 2 + spin * 0.9 - 0.028;
+    const lit = Math.max(0, Math.sin(spin * 5 + i * 0.85));
+    wedge(cx, cy, inner, outer, a0, a1);
+    const bar = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+    bar.addColorStop(0, `rgba(60,150,230,${(0.16 + lit * 0.34) * heat})`);
+    bar.addColorStop(1, `rgba(130,215,255,${(0.22 + lit * 0.52) * heat})`);
+    ctx.fillStyle = bar; ctx.fill();
+    ctx.lineWidth = 0.7;
+    ctx.strokeStyle = `rgba(170,225,255,${(0.14 + lit * 0.26) * heat})`;
+    ctx.stroke();
+  }
+}
+
+function cellRing(cx, cy, inner, outer, heat) {
+  for (let i = 0; i < CELLS; i++) {
+    const a0 = (i / CELLS) * Math.PI * 2 + 0.010;
+    const a1 = ((i + 1) / CELLS) * Math.PI * 2 - 0.010;
+    const wave = Math.sin(spin * 2.2 - i * 0.26);
+    const lit = wave > 0.72 ? 0.62 : 0.10 + Math.max(0, wave) * 0.12;
+    wedge(cx, cy, inner, outer, a0, a1);
+    ctx.fillStyle = `rgba(120,205,255,${lit * heat})`;
+    ctx.fill();
   }
 }
 
 function core(cx, cy, r, heat, beat) {
-  const hot = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 1.9);
-  hot.addColorStop(0, `rgba(255,255,255,${0.92 * heat})`);
-  hot.addColorStop(0.28, `rgba(196,238,255,${0.80 * heat})`);
-  hot.addColorStop(0.58, `rgba(73,184,255,${0.42 * heat})`);
+  const hot = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 2.0);
+  hot.addColorStop(0, `rgba(255,255,255,${0.94 * heat})`);
+  hot.addColorStop(0.26, `rgba(200,240,255,${0.82 * heat})`);
+  hot.addColorStop(0.56, `rgba(73,184,255,${0.40 * heat})`);
   hot.addColorStop(1, 'rgba(30,90,170,0)');
-  ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, 0, Math.PI * 2);
+  ctx.beginPath(); ctx.arc(cx, cy, r * 2.0, 0, Math.PI * 2);
   ctx.fillStyle = hot; ctx.fill();
 
-  ctx.beginPath(); ctx.arc(cx, cy, r * (0.62 + beat * 0.05), 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(255,255,255,${0.86 + beat * 0.14})`;
-  ctx.shadowBlur = 34; ctx.shadowColor = 'rgba(150,220,255,0.95)';
-  ctx.fill(); ctx.shadowBlur = 0;
-
-  /* the triangle in the middle of it */
+  /* a hexagon of fine struts holding the core */
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + spin * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r * 1.30, cy + Math.sin(a) * r * 1.30);
+    ctx.lineTo(cx + Math.cos(a) * r * 1.92, cy + Math.sin(a) * r * 1.92);
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = `rgba(190,235,255,${0.30 * heat})`;
+    ctx.stroke();
+  }
   ctx.beginPath();
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
-    const px = cx + Math.cos(a) * r * 1.18, py = cy + Math.sin(a) * r * 1.18;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + spin * 0.5;
+    const px = cx + Math.cos(a) * r * 1.30, py = cy + Math.sin(a) * r * 1.30;
     i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
   }
   ctx.closePath();
-  ctx.lineWidth = Math.max(1.4, r * 0.11);
-  ctx.strokeStyle = `rgba(226,246,255,${0.55 + beat * 0.30})`;
-  ctx.shadowBlur = 18; ctx.shadowColor = 'rgba(120,205,255,0.9)';
+  ctx.lineWidth = 0.9; ctx.strokeStyle = `rgba(175,230,255,${0.34 * heat})`; ctx.stroke();
+
+  ctx.beginPath(); ctx.arc(cx, cy, r * (0.60 + beat * 0.05), 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(255,255,255,${0.88 + beat * 0.12})`;
+  ctx.shadowBlur = 32; ctx.shadowColor = 'rgba(150,220,255,0.95)';
+  ctx.fill(); ctx.shadowBlur = 0;
+
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+    const px = cx + Math.cos(a) * r * 1.10, py = cy + Math.sin(a) * r * 1.10;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.lineWidth = Math.max(1.3, r * 0.10);
+  ctx.strokeStyle = `rgba(230,248,255,${0.58 + beat * 0.28})`;
+  ctx.shadowBlur = 16; ctx.shadowColor = 'rgba(120,205,255,0.9)';
   ctx.stroke(); ctx.shadowBlur = 0;
 }
 
@@ -123,61 +234,67 @@ function draw() {
 
   /* --- the glow it all sits in ------------------------------------------------------------- */
   const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35);
-  halo.addColorStop(0, `rgba(110,195,255,${0.26 * heat})`);
-  halo.addColorStop(0.42, `rgba(30,92,172,${0.13 * heat})`);
+  halo.addColorStop(0, `rgba(110,195,255,${0.24 * heat})`);
+  halo.addColorStop(0.42, `rgba(30,92,172,${0.12 * heat})`);
   halo.addColorStop(1, 'rgba(6,12,24,0)');
   ctx.fillStyle = halo;
   ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2); ctx.fill();
 
-  /* --- the sweep, behind the housing ------------------------------------------------------- */
+  /* --- the sweep, a trail rather than a slice ---------------------------------------------- */
   ctx.save();
   ctx.beginPath(); ctx.arc(cx, cy, R * 1.02, 0, Math.PI * 2); ctx.clip();
   ctx.translate(cx, cy); ctx.rotate(spin * 0.9);
-  /* A sweep is a trail, not a slice: several wedges, each narrower and fainter than the last, so
-     it fades out behind itself instead of ending on a hard edge. */
-  for (let i = 0; i < 7; i++) {
-    const span = 0.62 - i * 0.075, fade = (1 - i / 7) * 0.040 * heat;
+  /* Twenty thin slices on a smooth curve, rather than a few wide ones: a wedge of any width has a
+     radial edge, and the eye finds it immediately. Only the outer ring of it is ever seen - the
+     reactor is drawn over the rest. */
+  const SLICES = 20, ARC = 0.85;
+  for (let i = 0; i < SLICES; i++) {
+    const a0 = -ARC * ((i + 1) / SLICES), a1 = -ARC * (i / SLICES);
+    const fade = Math.pow(1 - i / SLICES, 2.2) * 0.055 * heat;
     const fan = ctx.createRadialGradient(0, 0, R * 0.60, 0, 0, R);
     fan.addColorStop(0, 'rgba(73,184,255,0)');
     fan.addColorStop(1, `rgba(96,196,255,${fade})`);
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, -span, 0); ctx.closePath();
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.arc(0, 0, R, a0 - 0.004, a1 + 0.004); ctx.closePath();
     ctx.fillStyle = fan; ctx.fill();
   }
   ctx.restore();
 
-  /* --- instrument rings between the housing and the dots ----------------------------------- */
-  for (let i = 0; i < 44; i++) {
-    const a = (i / 44) * Math.PI * 2 + spin * 0.16;
-    const from = R * 0.84, to = from + R * (i % 4 === 0 ? 0.11 : 0.05);
+  /* --- fine spokes between the housing and the dots ---------------------------------------- */
+  for (let i = 0; i < 60; i++) {
+    const a = (i / 60) * Math.PI * 2 + spin * 0.14, long = i % 5 === 0;
+    const from = R * 0.87, to = from + R * (long ? 0.10 : 0.04);
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
     ctx.lineTo(cx + Math.cos(a) * to, cy + Math.sin(a) * to);
-    ctx.lineWidth = i % 4 === 0 ? 1.2 : 0.7;
-    ctx.strokeStyle = `rgba(140,200,255,${(i % 4 === 0 ? 0.34 : 0.18) * heat})`;
+    ctx.lineWidth = long ? 1.1 : 0.6;
+    ctx.strokeStyle = `rgba(140,200,255,${(long ? 0.30 : 0.14) * heat})`;
     ctx.stroke();
   }
-  for (let i = 0; i < 5; i++) {
-    const a0 = (i / 5) * Math.PI * 2 + spin * 0.4, a1 = a0 + 0.86;
-    ring(cx, cy, R * 0.80, a0, a1, 1.1, `rgba(120,195,255,${0.22 * heat})`, 6);
-  }
 
-  /* --- the reactor: housing, coils, inner ring, core ---------------------------------------- */
-  ring(cx, cy, R * 0.70, 0, Math.PI * 2, R * 0.055, `rgba(26,62,112,${0.62 * heat})`, 0);
-  ring(cx, cy, R * 0.727, 0, Math.PI * 2, 1.3, `rgba(160,215,255,${0.46 * heat})`, 14 * heat);
-  ring(cx, cy, R * 0.673, 0, Math.PI * 2, 0.9, 'rgba(160,215,255,0.22)', 0);
+  /* --- everything that never moves ---------------------------------------------------------- */
+  ctx.drawImage(plate, 0, 0, w, h);
 
-  coils(cx, cy, R * 0.355, R * 0.655, heat);
+  /* --- the reactor -------------------------------------------------------------------------- */
+  /* the well the coils are seated in: without it the gaps show the room behind, and the whole
+     thing looks printed on rather than built */
+  const well = ctx.createRadialGradient(cx, cy, R * 0.30, cx, cy, R * 0.78);
+  well.addColorStop(0, 'rgba(4,10,22,0.80)');
+  well.addColorStop(0.7, 'rgba(5,12,26,0.88)');
+  well.addColorStop(1, 'rgba(6,14,30,0.72)');
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.775, 0, Math.PI * 2);
+  ctx.fillStyle = well; ctx.fill();
 
-  ring(cx, cy, R * 0.335, 0, Math.PI * 2, R * 0.030, `rgba(20,54,102,${0.7 * heat})`, 0);
-  ring(cx, cy, R * 0.318, 0, Math.PI * 2, 1.5, `rgba(150,225,255,${0.72 * heat})`, 18 * heat);
+  cellRing(cx, cy, R * 0.700, R * 0.760, heat);
+  coils(cx, cy, R * 0.420, R * 0.660, heat);
+  innerRing(cx, cy, R * 0.318, R * 0.408, heat);
 
-  /* the voice, across the core, and only when there is one */
-  if (level > 0.02) {
-    const reach = R * 0.27, amp = R * level * 0.20;
-    ctx.strokeStyle = `rgba(190,240,255,${0.5 + level * 0.5})`;
-    ctx.shadowBlur = 16; ctx.shadowColor = 'rgba(120,210,255,0.9)';
-    ctx.lineWidth = 1.5;
-    for (let x = -reach; x <= reach; x += 3.2) {
+  if (level > 0.02) {                       /* the voice, and only when there is one */
+    const reach = R * 0.24, amp = R * level * 0.17;
+    ctx.strokeStyle = `rgba(195,242,255,${0.5 + level * 0.5})`;
+    ctx.shadowBlur = 14; ctx.shadowColor = 'rgba(120,210,255,0.9)';
+    ctx.lineWidth = 1.4;
+    for (let x = -reach; x <= reach; x += 3) {
       const fade = Math.pow(1 - Math.abs(x) / reach, 0.7);
       const a = amp * fade * (0.3 + 0.7 * Math.abs(Math.sin(x * 0.33 + spin * 7))
                                        * Math.abs(Math.sin(x * 0.11 - spin * 3.4)));
@@ -186,12 +303,12 @@ function draw() {
     ctx.shadowBlur = 0;
   }
 
-  core(cx, cy, R * 0.135, heat, beat);
+  core(cx, cy, R * 0.125, heat, beat);
 
   /* --- the ring of dots -------------------------------------------------------------------- */
   for (let i = 0; i < 88; i++) {
     const a = (i / 88) * Math.PI * 2 - spin * 0.22;
-    const near = 0.26 + 0.52 * Math.pow(Math.max(0, -Math.sin(a)), 1.4);
+    const near = 0.24 + 0.50 * Math.pow(Math.max(0, -Math.sin(a)), 1.4);
     ctx.beginPath();
     ctx.arc(cx + Math.cos(a) * R * 1.04, cy + Math.sin(a) * R * 1.04, 1.15, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(170,215,255,${near * heat})`;
@@ -206,15 +323,15 @@ function draw() {
     ctx.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
     ctx.lineTo(cx + Math.cos(a) * to, cy + Math.sin(a) * to);
     ctx.lineWidth = long ? 1.3 : 0.8;
-    ctx.strokeStyle = `rgba(140,200,255,${(long ? 0.40 : 0.22) * heat})`;
+    ctx.strokeStyle = `rgba(140,200,255,${(long ? 0.38 : 0.20) * heat})`;
     ctx.stroke();
   }
 
   /* --- three dots under it ----------------------------------------------------------------- */
   for (let i = -1; i <= 1; i++) {
     ctx.beginPath();
-    ctx.arc(cx + i * R * 0.07, cy + R * 0.88, 1.6, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(160,210,255,${0.32 + 0.35 * Math.max(0, Math.sin(spin * 4 - i))})`;
+    ctx.arc(cx + i * R * 0.07, cy + R * 0.94, 1.6, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(160,210,255,${0.30 + 0.35 * Math.max(0, Math.sin(spin * 4 - i))})`;
     ctx.fill();
   }
 
