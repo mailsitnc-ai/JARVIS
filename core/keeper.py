@@ -67,13 +67,15 @@ def launch(direct: bool = False) -> str:
     trouble = ""
     app = None if direct else (app_bundle() if IS_MAC else None)
     if app is not None:
+        left_over = clear_wrappers()      # never start a second wrapper on top of an old one
         try:
             # -n: a new instance. The wrapper may still be sitting there with a dead engine inside
             # it, and then plain `open -a` would only bring that corpse to the front. A fresh one
             # stops whatever is left of the old daemon on the way up.
             subprocess.run(["open", "-g", "-n", "-a", str(app)], check=True, capture_output=True,
                            timeout=90)
-            return f"started {app.name}"
+            return (f"started {app.name}" if not left_over else
+                    f"started {app.name} (after clearing {left_over} left behind)")
         except (OSError, subprocess.SubprocessError) as exc:
             trouble = f"{app.name} wouldn't open ({exc}); "
     try:
@@ -99,13 +101,38 @@ def processes() -> list[int]:
     return sorted(set(found))
 
 
+def wrappers() -> list[int]:
+    """Just the app wrappers, without the engine inside them."""
+    try:
+        done = subprocess.run(["pgrep", "-f", WRAPPER], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return sorted({int(line) for line in done.stdout.split() if line.strip().isdigit()})
+
+
+def clear_wrappers() -> int:
+    """Put down app wrappers left over from before, and say how many there were.
+
+    An AppleScript applet whose script has ended does not always go away: it can sit there holding a
+    modal dialog nobody can see (it is a background app), and a second one started on top of it does
+    the same. Two invisible dialogs later, nothing is launching JARVIS at all - which is how the
+    keeper ended up starting the bare engine, and a bare engine is not allowed to hear the keyboard,
+    so every shortcut stops working. So: one wrapper at a time, and this one is ours."""
+    return _put_down(wrappers())
+
+
 def clear_out() -> str:
     """Put down a JARVIS that is there but has stopped answering, so a fresh one can start."""
+    gone = processes()
+    _put_down(gone)
+    return f"cleared out {len(gone)} wedged process(es)" if gone else ""
+
+
+def _put_down(pids: list[int]) -> int:
     import os
     import signal
 
-    gone = processes()
-    for pid in gone:
+    for pid in pids:
         for attempt in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.kill(pid, attempt)
@@ -114,7 +141,7 @@ def clear_out() -> str:
             time.sleep(1.0)
             if not _running(pid):
                 break
-    return f"cleared out {len(gone)} wedged process(es)" if gone else ""
+    return len(pids)
 
 
 def _running(pid: int) -> bool:

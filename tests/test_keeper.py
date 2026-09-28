@@ -190,9 +190,34 @@ class TestLaunch(unittest.TestCase):
                       subprocess=_fake_subprocess(ran)):
             answer = keeper.launch()
         self.assertIn("JARVIS.app", answer)
-        self.assertIn("open", ran[0])
-        self.assertIn(str(app), ran[0])
-        self.assertIn("-n", ran[0])        # a NEW instance, not whatever husk is already there
+        opened = [line for line in ran if "open" in line]
+        self.assertTrue(opened)
+        self.assertIn(str(app), opened[0])
+        self.assertIn("-n", opened[0])     # a NEW instance, not whatever husk is already there
+
+    def test_old_wrappers_are_cleared_before_a_new_one_is_started(self):
+        """Two invisible applets, each holding a modal dialog, and nothing launches JARVIS at all."""
+        ran, put_down = [], []
+        with _patched(keeper, app_bundle=lambda: Path("/tmp/JARVIS.app"),
+                      subprocess=_fake_subprocess(ran),
+                      wrappers=lambda: [111, 222],
+                      _put_down=lambda pids: put_down.extend(pids) or len(pids)):
+            answer = keeper.launch()
+        self.assertEqual(put_down, [111, 222])
+        self.assertIn("clearing 2", answer)
+
+    def test_nothing_left_behind_is_not_mentioned(self):
+        ran = []
+        with _patched(keeper, app_bundle=lambda: Path("/tmp/JARVIS.app"),
+                      subprocess=_fake_subprocess(ran), wrappers=lambda: [],
+                      _put_down=lambda pids: 0):
+            self.assertEqual(keeper.launch(), "started JARVIS.app")
+
+    def test_clearing_out_still_says_what_it_did(self):
+        with _patched(keeper, processes=lambda: [7, 8], _put_down=lambda pids: len(pids)):
+            self.assertEqual(keeper.clear_out(), "cleared out 2 wedged process(es)")
+        with _patched(keeper, processes=lambda: [], _put_down=lambda pids: 0):
+            self.assertEqual(keeper.clear_out(), "")
 
     def test_without_the_app_it_starts_the_engine_itself(self):
         started = []
