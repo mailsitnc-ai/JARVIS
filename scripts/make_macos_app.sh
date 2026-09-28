@@ -4,8 +4,14 @@
 # instead of a faceless detached python process. No rewrite - it wraps the same Python engine.
 #
 # Uses `osacompile` to create a properly-structured, launchable app (a shell-script main executable is
-# rejected by recent macOS with LaunchServices error -10669). The applet stays alive running the daemon
-# as its child, so TCC attributes camera/mic/folder access to JARVIS.app.
+# rejected by recent macOS with LaunchServices error -10669). The applet stays open, and the engine is
+# started from it, so TCC attributes camera/mic/keyboard access to JARVIS.app rather than to a faceless
+# python.
+#
+# Staying open is what makes a second click work. macOS does not re-run an app that is already running:
+# it sends it a "reopen" event. An applet blocked inside `do shell script` can never read that event, so
+# clicking JARVIS did nothing at all - which is why the engine is started in the background here and the
+# applet goes back to idling, ready to be clicked again.
 #
 # Usage:  bash scripts/make_macos_app.sh            (creates ~/Desktop/JARVIS.app)
 set -e
@@ -24,17 +30,39 @@ rm -rf "$APP"
 # --- 1) a real launchable app via osacompile (Apple-signed applet runner as the executable) ----------
 SCPT="$(mktemp -t jarvis-XXXX).applescript"
 cat > "$SCPT" <<APPLESCRIPT
+-- Summon JARVIS if he is already up, and start him if he is not. Either way, return promptly: a
+-- handler that never returns is a handler that can't be called a second time.
+on jarvis()
+	set logFile to (POSIX path of (path to library folder from user domain)) & "Logs/JARVIS.log"
+	set repo to quoted form of "$ROOT"
+	set py to quoted form of "$PY"
+	-- \`jarvis.py desk\` asks the running engine to put its window on the screen and says so by
+	-- exiting 0. Nothing running, nothing to ask: start the engine in the background instead, with
+	-- both its streams in the log so this shell can finish.
+	set cmd to "cd " & repo & " && if " & py & " jarvis.py desk >/dev/null 2>&1; then exit 0; fi; " & ¬
+		"nohup " & py & " jarvis.py daemon >> " & quoted form of logFile & " 2>&1 &"
+	do shell script cmd
+end jarvis
+
 on run
-	with timeout of 999999 seconds
-		set logFile to (POSIX path of (path to library folder from user domain)) & "Logs/JARVIS.log"
-			-- Already running? Then this click means "show me", not "start over": a restart costs
-		-- half a minute and throws away whatever JARVIS was in the middle of.
-		set cmd to "cd " & quoted form of "$ROOT" & " && if " & quoted form of "$PY" & " jarvis.py desk >/dev/null 2>&1; then exit 0; fi; exec " & quoted form of "$PY" & " jarvis.py daemon >> " & quoted form of logFile & " 2>&1"
-		do shell script cmd
-	end timeout
+	try
+		jarvis()
+	end try
 end run
+
+-- A click on an app that is already running arrives here.
+on reopen
+	try
+		jarvis()
+	end try
+end reopen
+
+-- Stay open, doing nothing, so that there is something for a click to reach.
+on idle
+	return 120
+end idle
 APPLESCRIPT
-osacompile -o "$APP" "$SCPT"
+osacompile -s -o "$APP" "$SCPT"
 rm -f "$SCPT"
 
 # --- 2) patch Info.plist: identity, background-agent, and the privacy usage strings -------------------
@@ -64,4 +92,5 @@ echo "  2. Launch it:                 open \"$APP\""
 echo "  3. Grant JARVIS (prompts, or System Settings > Privacy & Security): Camera, Microphone,"
 echo "     Accessibility (hotkey + docking), Screen Recording."
 echo "  4. Summon (Ctrl+Shift+J) and try 'take a photo' - macOS prompts for JARVIS, then remembers it."
+echo "     Check the shortcuts really arrive with: $PY $ROOT/jarvis.py shortcuts"
 echo "  Logs: ~/Library/Logs/JARVIS.log"

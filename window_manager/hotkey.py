@@ -397,9 +397,16 @@ class HotkeyListener(threading.Thread):
         self._runloop = getattr(self, "_runloop", None)
         access = self.input_monitoring()
         if access not in (0, None):
-            self.error = ("macOS isn't letting me hear the keyboard yet - allow JARVIS in System Settings > "
-                          "Privacy & Security > Input Monitoring (not just Accessibility), then restart "
-                          "JARVIS. Until then, summon me from the menu or say 'Jarvis'.")
+            # 1 is a refusal on record, 2 is nobody having been asked yet - and they need different
+            # things done about them. A rebuilt app bundle is a new app as far as macOS is concerned,
+            # so an old entry that is still switched on in Settings counts as a refusal here.
+            self.error = (
+                "macOS isn't letting me hear the keyboard yet - "
+                + ("switch JARVIS off and on again in System Settings > Privacy & Security > "
+                   "Input Monitoring (an entry left over from an older build is still a refusal)"
+                   if access == 1 else
+                   "say yes to the Input Monitoring request macOS is about to show you")
+                + ", then restart JARVIS. Until then, summon me from the menu or say 'Jarvis'.")
             self.ready.set()
             return
         debug = None
