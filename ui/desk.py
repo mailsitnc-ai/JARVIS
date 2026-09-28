@@ -103,11 +103,35 @@ def follow_the_work(window, url: str) -> None:
 
     raised = {"up": False}
 
+    def across_spaces(on: bool) -> None:
+        """Let the window follow you between desktops while it is raised.
+
+        A window level only orders windows inside one Space. Ask JARVIS to send a message and Chrome
+        comes up on whichever desktop Chrome lives on - if that is not this one, macOS takes you
+        there, and JARVIS is not in that room at all however high its level. So while it is raised it
+        joins every Space and is allowed over a full-screen app; when it drops, it goes back to being
+        an ordinary window that belongs to one desktop."""
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+            from webview.platforms.cocoa import BrowserView
+
+            native = getattr(BrowserView.instances.get(window.uid), "window", None)
+            if native is None:
+                return
+            behaviour = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+                         | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary) if on else \
+                        AppKit.NSWindowCollectionBehaviorDefault
+            AppHelper.callAfter(lambda: native.setCollectionBehavior_(behaviour))
+        except Exception as exc:
+            note(f"spaces={on} FAILED {exc!r}")
+
     def raise_it(on: bool) -> None:
         if bool(on) == raised["up"]:
             return                     # nothing to change, and nothing worth writing down
         try:
             window.on_top = bool(on)
+            across_spaces(bool(on))
             raised["up"] = bool(on)
             note(f"raised={on}")
         except Exception as exc:

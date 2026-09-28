@@ -63,16 +63,16 @@ class DeskTests(unittest.TestCase):
         desk = webui.Desk(lambda text: holding.wait(3) or "done")
         desk.feed.join()                              # a window is open and reading
         desk.live.touch = lambda: started.append("on")
-        stopped = []
-        desk.live.stop = lambda: stopped.append("off")
+        ending = []
+        desk.live.settle = lambda seconds: ending.append("winding down")
         desk.submit("send a message")
         self.assertEqual(started, ["on"])
         holding.set()
         for _ in range(30):
-            if stopped:
+            if ending:
                 break
             time.sleep(0.05)
-        self.assertEqual(stopped, ["off"])
+        self.assertEqual(ending, ["winding down"])
 
     def test_a_long_quiet_task_keeps_the_picture_up(self):
         """Five seconds of silence in the middle of a job is not the end of the job."""
@@ -110,6 +110,24 @@ class DeskTests(unittest.TestCase):
         desk.step("route", "Using skill 'message_send'")
         self.assertEqual(touched, [])
         holding.set()
+
+    def test_the_picture_runs_on_after_the_task_says_it_is_done(self):
+        """`open google` is finished before Chrome is on screen; cutting there shows you nothing."""
+        holding = threading.Event()
+        desk = webui.Desk(lambda text: holding.wait(3) or "done")
+        desk.feed.join()
+        desk.live.touch = lambda: None
+        settled, stopped = [], []
+        desk.live.settle = lambda seconds: settled.append(seconds)
+        desk.live.stop = lambda: stopped.append(1)
+        desk.submit("open google.com in chrome")
+        holding.set()
+        for _ in range(40):
+            if settled:
+                break
+            time.sleep(0.05)
+        self.assertEqual(settled, [webui.TAIL])
+        self.assertEqual(stopped, [])          # not cut off - allowed to run down
 
     def test_hand_control_keeps_the_card_calm(self):
         """You are driving: nothing goes live and nothing is put in front of your screen."""

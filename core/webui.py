@@ -26,7 +26,8 @@ KEEP_TASKS = 25          # finished tasks kept, so you can look back at what it 
 # Stages whose work is yours rather than JARVIS's: nothing here goes live, and nothing here puts
 # this window in front of what you are doing.
 QUIET_STAGES = {"gesture"}
-KEEP_STEPS = 60          # steps kept per task: enough to show the work, not a transcript
+KEEP_STEPS = 60
+TAIL = 4.0               # how long the picture runs on after a task says it has finished          # steps kept per task: enough to show the work, not a transcript
 
 
 class Feed:
@@ -155,7 +156,9 @@ class Desk:
         with self._lock:
             still = any(t["state"] == "running" for t in self.tasks)
         if not still:
-            self.live.stop()            # done: the loop ends and the last frame goes with it
+            # Not stop() but settle(): whatever the task set in motion is usually still arriving on
+            # the screen. The loop ends by itself a few seconds later and the last frame goes with it.
+            self.live.settle(TAIL)
         self.feed.push("task", task=self.brief(task))
         self.feed.push("answer", id=task["id"], text=answer)
         if spoken and self.speak:

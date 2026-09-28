@@ -115,6 +115,24 @@ class StreamTests(unittest.TestCase):
         camera.answer = b"jpeg-bytes"
         self.assertTrue(self.settle(lambda: live.trouble == ""))
 
+    def test_settling_lets_it_run_on_and_then_stop(self):
+        """A task is over before what it asked for has happened - the picture outlasts it a little."""
+        live = self.stream(Fake(), idle=5.0)
+        live.touch()
+        self.assertTrue(self.settle(lambda: live.running()))
+        live.settle(0.3)
+        self.assertTrue(live.running())                       # still there, just after the task
+        self.assertTrue(self.settle(lambda: not live.running(), limit=3.0))
+        self.assertIsNone(live.frame()[0])
+
+    def test_settling_something_that_is_not_running_starts_nothing(self):
+        camera = Fake()
+        live = self.stream(camera)
+        live.settle(2.0)
+        time.sleep(0.2)
+        self.assertFalse(live.running())
+        self.assertEqual(camera.taken, 0)
+
     def test_starting_twice_does_not_make_two_of_it(self):
         live = self.stream(Fake())
         live.touch()

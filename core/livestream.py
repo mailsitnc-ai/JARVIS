@@ -143,6 +143,15 @@ class Stream:
         """Work is definitely still going: don't let the idle timer end it."""
         self._until = max(self._until, time.monotonic() + self.idle)
 
+    def settle(self, seconds: float) -> None:
+        """Let the picture run on a little and then stop by itself.
+
+        A task is finished the moment it has asked for something, not when the something has
+        happened: "open google" is done before Chrome is on the screen. Cutting the picture at that
+        instant shows you everything except the part you were waiting for."""
+        if self.running():
+            self._until = time.monotonic() + max(0.0, seconds)
+
     def start(self) -> None:
         if self.running():
             return

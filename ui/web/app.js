@@ -485,14 +485,26 @@ function primeFeed(all) {
 
 let liveOn = false, liveTask = '', liveSince = 0, liveTicker = 0;
 
+function label(task) {
+  liveTask = task ? task.id : 'loose';
+  liveSince = (task && task.started) ? task.started * 1000 : Date.now();
+  $('doing').textContent = task ? task.text : 'Working…';
+  $('recent').innerHTML = '';
+}
+
+function working() {
+  return [...tasks.values()].find(t => t.state === 'running' && !t.quiet) || null;
+}
+
+/* The card follows the PICTURE, not the task. A task is over the moment it has asked for something -
+   "open google" finishes before Chrome is on the screen - so the picture runs on a few seconds and
+   the card, and the window's place in front of everything else, run on with it. */
 function goLive(task) {
   const id = task ? task.id : 'loose';
   if (liveOn && liveTask === id) return;      /* already watching this one */
   const fresh = !liveOn;
-  liveTask = id;
-  liveSince = (task && task.started) ? task.started * 1000 : Date.now();
-  $('doing').textContent = task ? task.text : 'Working…';
-  $('recent').innerHTML = '';
+  if (!fresh && liveTask === 'loose' && !task) return;
+  label(task);
   if (fresh) {
     liveOn = true;
     $('activity').hidden = true;
@@ -556,9 +568,9 @@ async function refresh() {
     paintTasks();
     if (!primed) { primed = true; primeFeed(s.tasks || []); }
     else (s.tasks || []).forEach(t => noteTask(t, true));   /* keep up, quietly: the stream speaks */
-    const busyTask = [...tasks.values()].find(t => t.state === 'running' && !t.quiet);
-    if (busyTask) goLive(busyTask);
-    else if (!(s.live || {}).on) goCalm();
+    /* the four-second backstop, in case an event was missed: the picture is the truth */
+    if ((s.live || {}).on && !liveOn) goLive(working());
+    else if (!(s.live || {}).on && liveOn) goCalm();
     const live = s.live || {};
     if (live.trouble && liveOn && !$('livefeed').classList.contains('on')) {
       $('nosignal').textContent = live.trouble;
@@ -584,9 +596,8 @@ function listen() {
       paintTasks();
       noteTask(m.task);
       /* quiet: hand control. You are driving - the card stays a list and the window stays put. */
-      if (m.task.state === 'running' && !m.task.quiet) goLive(m.task);
-      else if (m.task.quiet ||
-               ![...tasks.values()].some(t => t.state === 'running' && !t.quiet)) goCalm();
+      if (m.task.quiet) goCalm();
+      else if (liveOn && m.task.state === 'running') label(m.task);
       if ($('sheet').classList.contains('show') && $('sheet').dataset.id === m.task.id) {
         openTask(m.task.id);
       }
@@ -602,10 +613,12 @@ function listen() {
          kind of thing this card exists to show - so the line goes up either way */
       if (m.stage !== QUIET_STAGE) {
         activity('', m.text, m.id);
-        if (!liveOn && !m.id) goLive(null);   /* asked from the phone: still worth watching */
         liveStep(m.text);
       }
       want = 0.9;
+    } else if (m.kind === 'watch') {
+      if (m.on) goLive(working());
+      else goCalm();
     } else if (m.kind === 'answer') {
       say(m.text);
       activity('said', m.text, m.id);
