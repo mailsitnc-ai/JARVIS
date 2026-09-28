@@ -26,158 +26,211 @@ function ring(cx, cy, r, from, to, width, colour, glow) {
   ctx.stroke(); ctx.shadowBlur = 0;
 }
 
+/* ---- the reactor itself ------------------------------------------------------------------
+   A real one: a ring of ten wound coils in a housing, an inner ring, and a white-hot core with
+   the triangle in it. Everything around it - the dotted ring, the ticks, the two arcs facing each
+   other, the chevrons on the axis - is the instrument panel it sits in. */
+
+const COILS = 10;
+
+function wedge(cx, cy, inner, outer, a0, a1) {
+  ctx.beginPath();
+  ctx.arc(cx, cy, outer, a0, a1);
+  ctx.arc(cx, cy, inner, a1, a0, true);
+  ctx.closePath();
+}
+
+function coils(cx, cy, inner, outer, heat) {
+  const gap = 0.055;
+  for (let i = 0; i < COILS; i++) {
+    const a0 = (i / COILS) * Math.PI * 2 - Math.PI / 2 + gap;
+    const a1 = ((i + 1) / COILS) * Math.PI * 2 - Math.PI / 2 - gap;
+    const lit = 0.34 + 0.55 * Math.max(0, Math.sin(spin * 4 - i * 0.63));
+
+    const body = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+    body.addColorStop(0, `rgba(96,190,255,${(0.30 + lit * 0.34) * heat})`);
+    body.addColorStop(1, `rgba(18,52,102,${0.42 * heat})`);
+    wedge(cx, cy, inner, outer, a0, a1);
+    ctx.fillStyle = body; ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(150,215,255,${0.30 + lit * 0.30})`;
+    ctx.stroke();
+
+    /* the windings: turns of wire around the post, so they follow the curve of the coil */
+    const turns = 6;
+    for (let t = 1; t < turns; t++) {
+      const r = inner + ((outer - inner) * t) / turns;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0 + 0.012, a1 - 0.012);
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = `rgba(175,225,255,${(0.10 + lit * 0.20) * heat})`;
+      ctx.stroke();
+    }
+  }
+}
+
+function core(cx, cy, r, heat, beat) {
+  const hot = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 1.9);
+  hot.addColorStop(0, `rgba(255,255,255,${0.92 * heat})`);
+  hot.addColorStop(0.28, `rgba(196,238,255,${0.80 * heat})`);
+  hot.addColorStop(0.58, `rgba(73,184,255,${0.42 * heat})`);
+  hot.addColorStop(1, 'rgba(30,90,170,0)');
+  ctx.beginPath(); ctx.arc(cx, cy, r * 1.9, 0, Math.PI * 2);
+  ctx.fillStyle = hot; ctx.fill();
+
+  ctx.beginPath(); ctx.arc(cx, cy, r * (0.62 + beat * 0.05), 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(255,255,255,${0.86 + beat * 0.14})`;
+  ctx.shadowBlur = 34; ctx.shadowColor = 'rgba(150,220,255,0.95)';
+  ctx.fill(); ctx.shadowBlur = 0;
+
+  /* the triangle in the middle of it */
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 - Math.PI / 2;
+    const px = cx + Math.cos(a) * r * 1.18, py = cy + Math.sin(a) * r * 1.18;
+    i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.lineWidth = Math.max(1.4, r * 0.11);
+  ctx.strokeStyle = `rgba(226,246,255,${0.55 + beat * 0.30})`;
+  ctx.shadowBlur = 18; ctx.shadowColor = 'rgba(120,205,255,0.9)';
+  ctx.stroke(); ctx.shadowBlur = 0;
+}
+
+function chevron(cx, cy, size, pointLeft, colour) {
+  const d = pointLeft ? -1 : 1;
+  ctx.beginPath();
+  ctx.moveTo(cx - d * size * 0.5, cy - size * 0.55);
+  ctx.lineTo(cx + d * size * 0.5, cy);
+  ctx.lineTo(cx - d * size * 0.5, cy + size * 0.55);
+  ctx.closePath();
+  ctx.lineWidth = 1.2; ctx.strokeStyle = colour; ctx.stroke();
+}
+
+function dottedRun(cx, cy, from, to, step, colour) {
+  ctx.fillStyle = colour;
+  for (let x = from; x <= to; x += step) {
+    ctx.beginPath(); ctx.arc(cx + x, cy, 1.1, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
 function draw() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.42;
   ctx.clearRect(0, 0, w, h);
-  level += (want - level) * 0.12;
-  spin += 0.0035;
-  const beat = 0.5 + 0.5 * Math.sin(spin * 7);          /* the reactor's idle pulse */
-  const heat = 0.55 + level * 0.45 + beat * 0.06;
+  level += (want - level) * 0.08;
+  spin += 0.006;
+  const beat = 0.5 + 0.5 * Math.sin(spin * 7);
+  const heat = 0.64 + level * 0.36 + beat * 0.07;
 
-  /* --- the lattice it sits in, faint and far out ------------------------------------------ */
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(spin * 0.3);
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * R * 1.05, Math.sin(a) * R * 1.05);
-    ctx.lineTo(Math.cos(a) * R * 1.75, Math.sin(a) * R * 1.75);
-    ctx.strokeStyle = 'rgba(120,190,255,' + (i % 2 ? 0.05 : 0.11) + ')';
-    ctx.lineWidth = 1; ctx.stroke();
-  }
-  for (let k = 1; k <= 3; k++) {
-    ctx.beginPath(); ctx.arc(0, 0, R * (1.05 + k * 0.22), 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(120,190,255,' + (0.10 - k * 0.025) + ')';
-    ctx.setLineDash(k === 2 ? [3, 9] : []); ctx.lineWidth = 1; ctx.stroke();
-    ctx.setLineDash([]);
+  /* --- the glow it all sits in ------------------------------------------------------------- */
+  const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35);
+  halo.addColorStop(0, `rgba(110,195,255,${0.26 * heat})`);
+  halo.addColorStop(0.42, `rgba(30,92,172,${0.13 * heat})`);
+  halo.addColorStop(1, 'rgba(6,12,24,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, Math.PI * 2); ctx.fill();
+
+  /* --- the sweep, behind the housing ------------------------------------------------------- */
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R * 1.02, 0, Math.PI * 2); ctx.clip();
+  ctx.translate(cx, cy); ctx.rotate(spin * 0.9);
+  /* A sweep is a trail, not a slice: several wedges, each narrower and fainter than the last, so
+     it fades out behind itself instead of ending on a hard edge. */
+  for (let i = 0; i < 7; i++) {
+    const span = 0.62 - i * 0.075, fade = (1 - i / 7) * 0.040 * heat;
+    const fan = ctx.createRadialGradient(0, 0, R * 0.60, 0, 0, R);
+    fan.addColorStop(0, 'rgba(73,184,255,0)');
+    fan.addColorStop(1, `rgba(96,196,255,${fade})`);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, -span, 0); ctx.closePath();
+    ctx.fillStyle = fan; ctx.fill();
   }
   ctx.restore();
 
-  /* --- the housing: ten copper coils around a dark rim ------------------------------------ */
-  ring(cx, cy, R * 0.94, 0, Math.PI * 2, R * 0.16, 'rgba(10,22,42,0.92)', 0);
-  ring(cx, cy, R * 0.94, 0, Math.PI * 2, 1.4, 'rgba(120,190,255,0.35)', 8);
-  ring(cx, cy, R * 0.86, 0, Math.PI * 2, 1, 'rgba(120,190,255,0.22)', 0);
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(spin * 0.6);
-  const COILS = 10;
-  for (let i = 0; i < COILS; i++) {
-    const a0 = (i / COILS) * Math.PI * 2 + 0.045;
-    const a1 = ((i + 1) / COILS) * Math.PI * 2 - 0.045;
-    const lit = 0.30 + 0.5 * Math.max(0, Math.sin(spin * 5 - i * 0.62));
-    ring(0, 0, R * 0.94, a0, a1, R * 0.115, 'rgba(46,120,200,' + (0.22 + lit * 0.3) + ')', 0);
-    ring(0, 0, R * 0.94, a0, a1, 2.2, 'rgba(143,227,255,' + (0.25 + lit * 0.55) + ')', 14);
-    /* the winding inside each coil */
-    for (let s = 1; s < 5; s++) {
-      const a = a0 + (a1 - a0) * (s / 5);
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * R * 0.885, Math.sin(a) * R * 0.885);
-      ctx.lineTo(Math.cos(a) * R * 1.0, Math.sin(a) * R * 1.0);
-      ctx.strokeStyle = 'rgba(143,227,255,' + (0.10 + lit * 0.18) + ')';
-      ctx.lineWidth = 1; ctx.stroke();
+  /* --- instrument rings between the housing and the dots ----------------------------------- */
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2 + spin * 0.16;
+    const from = R * 0.84, to = from + R * (i % 4 === 0 ? 0.11 : 0.05);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
+    ctx.lineTo(cx + Math.cos(a) * to, cy + Math.sin(a) * to);
+    ctx.lineWidth = i % 4 === 0 ? 1.2 : 0.7;
+    ctx.strokeStyle = `rgba(140,200,255,${(i % 4 === 0 ? 0.34 : 0.18) * heat})`;
+    ctx.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const a0 = (i / 5) * Math.PI * 2 + spin * 0.4, a1 = a0 + 0.86;
+    ring(cx, cy, R * 0.80, a0, a1, 1.1, `rgba(120,195,255,${0.22 * heat})`, 6);
+  }
+
+  /* --- the reactor: housing, coils, inner ring, core ---------------------------------------- */
+  ring(cx, cy, R * 0.70, 0, Math.PI * 2, R * 0.055, `rgba(26,62,112,${0.62 * heat})`, 0);
+  ring(cx, cy, R * 0.727, 0, Math.PI * 2, 1.3, `rgba(160,215,255,${0.46 * heat})`, 14 * heat);
+  ring(cx, cy, R * 0.673, 0, Math.PI * 2, 0.9, 'rgba(160,215,255,0.22)', 0);
+
+  coils(cx, cy, R * 0.355, R * 0.655, heat);
+
+  ring(cx, cy, R * 0.335, 0, Math.PI * 2, R * 0.030, `rgba(20,54,102,${0.7 * heat})`, 0);
+  ring(cx, cy, R * 0.318, 0, Math.PI * 2, 1.5, `rgba(150,225,255,${0.72 * heat})`, 18 * heat);
+
+  /* the voice, across the core, and only when there is one */
+  if (level > 0.02) {
+    const reach = R * 0.27, amp = R * level * 0.20;
+    ctx.strokeStyle = `rgba(190,240,255,${0.5 + level * 0.5})`;
+    ctx.shadowBlur = 16; ctx.shadowColor = 'rgba(120,210,255,0.9)';
+    ctx.lineWidth = 1.5;
+    for (let x = -reach; x <= reach; x += 3.2) {
+      const fade = Math.pow(1 - Math.abs(x) / reach, 0.7);
+      const a = amp * fade * (0.3 + 0.7 * Math.abs(Math.sin(x * 0.33 + spin * 7))
+                                       * Math.abs(Math.sin(x * 0.11 - spin * 3.4)));
+      ctx.beginPath(); ctx.moveTo(cx + x, cy - a); ctx.lineTo(cx + x, cy + a); ctx.stroke();
     }
+    ctx.shadowBlur = 0;
   }
-  ctx.restore();
 
-  /* --- the tick ring, counter-rotating ---------------------------------------------------- */
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-spin * 1.1);
-  for (let i = 0; i < 96; i++) {
-    const a = (i / 96) * Math.PI * 2, big = i % 8 === 0;
+  core(cx, cy, R * 0.135, heat, beat);
+
+  /* --- the ring of dots -------------------------------------------------------------------- */
+  for (let i = 0; i < 88; i++) {
+    const a = (i / 88) * Math.PI * 2 - spin * 0.22;
+    const near = 0.26 + 0.52 * Math.pow(Math.max(0, -Math.sin(a)), 1.4);
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * R * 0.78, Math.sin(a) * R * 0.78);
-    ctx.lineTo(Math.cos(a) * R * (big ? 0.72 : 0.755), Math.sin(a) * R * (big ? 0.72 : 0.755));
-    ctx.strokeStyle = big ? 'rgba(143,227,255,0.6)' : 'rgba(143,227,255,0.24)';
-    ctx.lineWidth = big ? 1.7 : 1; ctx.stroke();
+    ctx.arc(cx + Math.cos(a) * R * 1.04, cy + Math.sin(a) * R * 1.04, 1.15, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(170,215,255,${near * heat})`;
+    ctx.fill();
   }
-  ctx.restore();
 
-  /* --- the sweep: something is always being scanned --------------------------------------- */
-  const sweep = ctx.createLinearGradient(cx - R, cy, cx + R, cy);
-  sweep.addColorStop(0, 'rgba(73,184,255,0)');
-  sweep.addColorStop(1, 'rgba(73,184,255,0.30)');
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(spin * 3.4);
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R * 0.70, -0.42, 0); ctx.closePath();
-  ctx.fillStyle = sweep; ctx.fill();
-  ctx.restore();
-
-  /* --- the element: a triangle inside a hexagon, the shape everyone knows ------------------ */
-  ctx.save(); ctx.translate(cx, cy);
-  ctx.rotate(-spin * 0.5);
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 - Math.PI / 2, r = R * 0.62;
-    i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(143,227,255,0.45)'; ctx.lineWidth = 1.6;
-  ctx.shadowBlur = 14; ctx.shadowColor = 'rgba(73,184,255,0.8)'; ctx.stroke(); ctx.shadowBlur = 0;
-
-  ctx.rotate(spin * 1.6);
-  ctx.beginPath();
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 - Math.PI / 2, r = R * 0.5;
-    i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(190,240,255,' + (0.5 + heat * 0.3) + ')'; ctx.lineWidth = 2;
-  ctx.shadowBlur = 20; ctx.shadowColor = 'rgba(143,227,255,0.9)'; ctx.stroke(); ctx.shadowBlur = 0;
-  ctx.restore();
-
-  /* --- spokes feeding the core ------------------------------------------------------------ */
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(spin * 0.9);
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2;
-    const pull = 0.5 + 0.5 * Math.sin(spin * 6 - i * 0.5);
+  /* --- ticks, outside everything ----------------------------------------------------------- */
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * Math.PI * 2 + spin * 0.10;
+    const long = i % 3 === 0, from = R * 1.09, to = from + (long ? R * 0.07 : R * 0.035);
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * R * 0.30, Math.sin(a) * R * 0.30);
-    ctx.lineTo(Math.cos(a) * R * 0.70, Math.sin(a) * R * 0.70);
-    ctx.strokeStyle = 'rgba(143,227,255,' + (0.07 + pull * 0.20 * heat) + ')';
-    ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.moveTo(cx + Math.cos(a) * from, cy + Math.sin(a) * from);
+    ctx.lineTo(cx + Math.cos(a) * to, cy + Math.sin(a) * to);
+    ctx.lineWidth = long ? 1.3 : 0.8;
+    ctx.strokeStyle = `rgba(140,200,255,${(long ? 0.40 : 0.22) * heat})`;
+    ctx.stroke();
   }
-  ctx.restore();
 
-  /* --- the core: white hot, blooming ------------------------------------------------------ */
-  const bloom = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.05);
-  bloom.addColorStop(0, 'rgba(255,255,255,' + Math.min(1, 1.05 * heat) + ')');
-  bloom.addColorStop(0.09, 'rgba(226,250,255,' + (0.96 * heat) + ')');
-  bloom.addColorStop(0.20, 'rgba(140,225,255,' + (0.70 * heat) + ')');
-  bloom.addColorStop(0.38, 'rgba(60,160,235,' + (0.34 * heat) + ')');
-  bloom.addColorStop(0.70, 'rgba(26,86,160,' + (0.14 * heat) + ')');
-  bloom.addColorStop(1, 'rgba(8,18,36,0)');
-  ctx.fillStyle = bloom;
-  ctx.beginPath(); ctx.arc(cx, cy, R * 1.05, 0, Math.PI * 2); ctx.fill();
-
-  /* the inner coil ring, six small windings tight around the core */
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-spin * 2.2);
-  for (let i = 0; i < 6; i++) {
-    const a0 = (i / 6) * Math.PI * 2 + 0.10, a1 = ((i + 1) / 6) * Math.PI * 2 - 0.10;
-    const lit = 0.4 + 0.6 * Math.max(0, Math.sin(spin * 8 - i * 1.05));
-    ring(0, 0, R * 0.40, a0, a1, R * 0.05, 'rgba(120,215,255,' + (0.14 + lit * 0.22) + ')', 0);
-    ring(0, 0, R * 0.40, a0, a1, 1.6, 'rgba(226,250,255,' + (0.3 + lit * 0.5) + ')', 12);
+  /* --- three dots under it ----------------------------------------------------------------- */
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.arc(cx + i * R * 0.07, cy + R * 0.88, 1.6, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(160,210,255,${0.32 + 0.35 * Math.max(0, Math.sin(spin * 4 - i))})`;
+    ctx.fill();
   }
-  ctx.restore();
 
-  /* the hot eye itself */
-  ring(cx, cy, R * 0.30, 0, Math.PI * 2, 2.4, 'rgba(245,253,255,' + (0.55 + heat * 0.45) + ')', 30);
-  ring(cx, cy, R * 0.21, 0, Math.PI * 2, 1.4, 'rgba(180,240,255,0.7)', 18);
-  ctx.beginPath(); ctx.arc(cx, cy, R * 0.115 * (0.94 + beat * 0.10), 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(255,255,255,' + (0.80 + heat * 0.2) + ')';
-  ctx.shadowBlur = 44; ctx.shadowColor = 'rgba(150,225,255,1)'; ctx.fill(); ctx.shadowBlur = 0;
+  /* --- the axis: dots out to a chevron on either side -------------------------------------- */
+  const axis = `rgba(150,205,255,${0.32 * heat})`;
+  dottedRun(cx, cy, -R * 1.34, -R * 1.10, 7, axis);
+  dottedRun(cx, cy, R * 1.10, R * 1.34, 7, axis);
+  chevron(cx - R * 1.24, cy, R * 0.09, false, `rgba(255,170,95,${0.75 * heat})`);
+  chevron(cx + R * 1.24, cy, R * 0.09, true, `rgba(120,200,255,${0.8 * heat})`);
 
-  /* --- your voice, straight through the middle -------------------------------------------- */
-  ctx.beginPath();
-  for (let x = -R * 0.58; x <= R * 0.58; x += 2) {
-    const fade = 1 - Math.abs(x) / (R * 0.58);
-    const y = Math.sin(x * 0.11 + spin * 9) * R * 0.17 * level * fade
-            + Math.sin(x * 0.33 - spin * 13) * R * 0.07 * level * fade;
-    x === -R * 0.58 ? ctx.moveTo(cx + x, cy + y) : ctx.lineTo(cx + x, cy + y);
-  }
-  ctx.strokeStyle = 'rgba(235,250,255,' + (0.3 + level * 0.65) + ')';
-  ctx.lineWidth = 2; ctx.shadowBlur = 18; ctx.shadowColor = 'rgba(73,184,255,0.95)';
-  ctx.stroke(); ctx.shadowBlur = 0;
-
-  /* --- the two arcs facing each other across it ------------------------------------------- */
+  /* --- the two arcs facing each other across it -------------------------------------------- */
   const lean = Math.sin(spin * 1.6) * 0.05;
-  ring(cx, cy, R * 1.20, 2.44 + lean, 3.84 + lean, 3.4, 'rgba(255,157,77,0.9)', 22);
-  ring(cx, cy, R * 1.20, -0.70 - lean, 0.70 - lean, 3.4, 'rgba(73,184,255,0.95)', 22);
+  ctx.lineCap = 'round';
+  ring(cx, cy, R * 1.19, 2.30 + lean, 3.98 + lean, 4.2, 'rgba(255,152,70,0.92)', 26);
+  ring(cx, cy, R * 1.19, -0.84 - lean, 0.84 - lean, 4.2, 'rgba(73,184,255,0.96)', 26);
+  ctx.lineCap = 'butt';
 
   requestAnimationFrame(draw);
 }
