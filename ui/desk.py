@@ -101,18 +101,25 @@ def follow_the_work(window, url: str) -> None:
         except Exception:
             pass
 
+    raised = {"up": False}
+
     def raise_it(on: bool) -> None:
+        if bool(on) == raised["up"]:
+            return                     # nothing to change, and nothing worth writing down
         try:
             window.on_top = bool(on)
+            raised["up"] = bool(on)
             note(f"raised={on}")
         except Exception as exc:
             note(f"on_top={on} FAILED {exc!r}")
 
     def watch() -> None:
         note(f"watching {feed.split('?')[0]}")
+        moaned = False          # say it once per outage, not once every three seconds
         while True:
             try:
                 with urllib.request.urlopen(feed) as stream:
+                    moaned = False
                     for raw in stream:
                         line = raw.decode("utf-8", "replace").strip()
                         if not line.startswith("data:"):
@@ -124,7 +131,9 @@ def follow_the_work(window, url: str) -> None:
                         if message.get("kind") == "watch":
                             raise_it(message.get("on"))
             except Exception as exc:
-                note(f"feed dropped: {exc!r}")
+                if not moaned:
+                    note(f"feed dropped: {exc!r}")
+                    moaned = True
                 raise_it(False)        # the engine went away: don't leave the window pinned up
                 time.sleep(3.0)
 
