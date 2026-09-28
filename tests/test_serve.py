@@ -181,6 +181,46 @@ class OneWindowTests(unittest.TestCase):
         self.headless.summon()
         self.assertEqual(opened, [1])
 
+    def test_a_window_from_the_last_engine_is_replaced_not_raised(self):
+        """Its secret died with that engine, so raising it only shows ENGINE AWAY for longer."""
+        import signal
+
+        killed, opened, raised = [], [], []
+        self.headless.viewer_pid = staticmethod(lambda: 4242)
+        self.headless.front = lambda pid: raised.append(pid) or True
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        was = serve.os.kill
+        serve.os.kill = lambda pid, sig: killed.append((pid, sig))
+        try:
+            self.headless.fresh_window()
+        finally:
+            serve.os.kill = was
+        self.assertEqual(killed, [(4242, signal.SIGTERM)])
+        self.assertEqual(opened, [1])
+        self.assertEqual(raised, [])
+
+    def test_with_no_window_anywhere_it_just_opens_one(self):
+        opened = []
+        self.headless.viewer_pid = staticmethod(lambda: None)
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        self.headless.fresh_window()
+        self.assertEqual(opened, [1])
+
+    def test_a_window_that_is_already_gone_is_not_a_problem(self):
+        opened = []
+        self.headless.viewer_pid = staticmethod(lambda: 4242)
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        was = serve.os.kill
+
+        def gone(_pid, _sig):
+            raise ProcessLookupError("already closed")
+        serve.os.kill = gone
+        try:
+            self.headless.fresh_window()
+        finally:
+            serve.os.kill = was
+        self.assertEqual(opened, [1])
+
     def test_it_never_reports_its_own_pid(self):
         self.assertNotEqual(self.headless.viewer_pid(), __import__("os").getpid())
 

@@ -206,6 +206,25 @@ class Headless:
                 return int(line)
         return None
 
+    def fresh_window(self) -> None:
+        """Open the interface at startup, replacing any window the last engine left behind.
+
+        A window outlives the engine that served it and cannot survive it: the page holds a secret
+        generated when that engine started, so once it is gone the window sits there saying ENGINE
+        AWAY until somebody closes it. Raising that is worse than useless. Any window open before
+        this engine has started one of its own belongs to the last engine, so it goes - which is
+        why this is not `summon`, where raising the window you already have is exactly right."""
+        import signal
+
+        stale = self.viewer_pid()
+        if stale:
+            try:
+                os.kill(stale, signal.SIGTERM)
+                log.info("closed the window the last engine left behind (pid %s)", stale)
+            except OSError:
+                pass
+        self.desk_open()
+
     @staticmethod
     def front(pid: int) -> bool:
         """Raise a window that is already open. False if macOS wouldn't do it."""
@@ -465,7 +484,7 @@ def run(settings=None, desktop: bool = False) -> int:
         engine.reminders()
         engine.hotkeys()
         if settings.get("desk.open_at_start", True):
-            engine.summon()             # or raise the window a previous run left open
+            engine.fresh_window()       # never the window the last engine left behind
             log.info("interface opened on the screen")
     try:
         while not STOP.wait(1.0):
