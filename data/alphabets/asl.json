@@ -1,0 +1,223 @@
+{
+  "name": "ASL",
+  "language": "American Sign Language",
+  "hands": 1,
+  "note": "The one-handed manual alphabet. M, N and T are the same fist with the thumb tucked under a different finger and are told apart by which finger it has gone to, so they are the least reliable of the twenty-six. J and Z are movements rather than shapes: they are marked as such and share their shape with I and D.",
+  "letters": {
+    "A": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "up"
+    },
+    "B": {
+      "index": "up",
+      "middle": "up",
+      "ring": "up",
+      "pinky": "up",
+      "thumb": "across",
+      "spread": "together"
+    },
+    "C": {
+      "index": "half",
+      "middle": "half",
+      "ring": "half",
+      "pinky": "half",
+      "thumb": "out",
+      "apart": [
+        "thumb-index"
+      ]
+    },
+    "D": {
+      "index": "up",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "touching": [
+        "thumb-middle"
+      ]
+    },
+    "E": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "tucked",
+      "thumb_place": "behind"
+    },
+    "F": {
+      "index": "half",
+      "middle": "up",
+      "ring": "up",
+      "pinky": "up",
+      "touching": [
+        "thumb-index"
+      ]
+    },
+    "G": {
+      "index": "up",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "out",
+      "point": "side"
+    },
+    "H": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "spread": "together",
+      "point": "side"
+    },
+    "I": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "up",
+      "thumb": "across",
+      "point": "up"
+    },
+    "J": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "up",
+      "thumb": "across",
+      "motion": "hook"
+    },
+    "K": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "up",
+      "spread": "wide",
+      "point": "up"
+    },
+    "L": {
+      "index": "up",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "out",
+      "point": "up"
+    },
+    "M": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "nearest": "ring"
+    },
+    "N": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "nearest": "middle"
+    },
+    "O": {
+      "index": "half",
+      "middle": "half",
+      "ring": "half",
+      "pinky": "half",
+      "touching": [
+        "thumb-index"
+      ]
+    },
+    "P": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "up",
+      "point": "down"
+    },
+    "Q": {
+      "index": "up",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "out",
+      "point": "down"
+    },
+    "R": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "crossed": true,
+      "point": "up"
+    },
+    "S": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "across",
+      "apart": [
+        "thumb-index",
+        "thumb-middle",
+        "thumb-ring"
+      ]
+    },
+    "T": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "nearest": "index",
+      "touching": [
+        "thumb-index"
+      ],
+      "thumb_place": "beyond"
+    },
+    "U": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "spread": "together",
+      "crossed": false,
+      "point": "up"
+    },
+    "V": {
+      "index": "up",
+      "middle": "up",
+      "ring": "curled",
+      "pinky": "curled",
+      "spread": "wide",
+      "point": "up"
+    },
+    "W": {
+      "index": "up",
+      "middle": "up",
+      "ring": "up",
+      "pinky": "curled",
+      "spread": "wide"
+    },
+    "X": {
+      "index": "half",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "thumb": "tucked"
+    },
+    "Y": {
+      "index": "curled",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "up",
+      "thumb": "out"
+    },
+    "Z": {
+      "index": "up",
+      "middle": "curled",
+      "ring": "curled",
+      "pinky": "curled",
+      "motion": "zigzag"
+    }
+  }
+}

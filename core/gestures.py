@@ -753,6 +753,9 @@ class GestureController:
         self.vote_frames = vote_frames
         self.error = None
         self.fixed = ("", 0.0)         # the last autocorrect, to show on the keyboard for a moment
+        self.signing = False           # fingerspelling: shapes read as letters instead of pointing
+        self.speller = None
+        self._away_since = 0.0
         self._stop = threading.Event()
         self._thread = None
 
@@ -776,7 +779,84 @@ class GestureController:
             hand.set_keyboard(on)
             return ("Keyboard's up on screen - point at a letter and rest on it." if on
                 else "Keyboard away.")
+        if "sign" in text or "spell" in text:
+            return self.set_signing("off" not in text and "stop" not in text)
         return f"I don't know the hand-control command {text!r}."
+
+    def set_signing(self, on: bool, alphabet: str = "") -> str:
+        """Fingerspelling on or off. While it is on the pointer is left alone - you are spelling,
+        not pointing, and a hand making letters would otherwise send the cursor across the screen."""
+        from core import signs
+
+        if not on:
+            self.signing, self.speller = False, None
+            return "Fingerspelling off - back to pointing."
+        want = alphabet or "asl"
+        try:
+            from core.config import load_settings
+            want = alphabet or str(load_settings().get("gestures.alphabet", "asl") or "asl")
+        except Exception:
+            pass
+        try:
+            book = signs.Alphabet.load(want)
+        except Exception:
+            have = ", ".join(signs.Alphabet.available()) or "none"
+            return f"I don't have an alphabet called {want!r}. I have: {have}."
+        self.speller = signs.Speller(book)
+        self.signing = True
+        self._away_since = 0.0
+        return (f"Fingerspelling in {book.name}. Hold each letter still for a moment, drop your hand "
+                f"between letters, and rest it out of shot when the sentence is finished - I will "
+                f"take it from there. Say or type 'sign off' to go back to pointing.")
+
+    # ---- fingerspelling -------------------------------------------------------------------------
+
+    SEND_AFTER = 3.2          # seconds of no hand, once something has been spelled, before sending
+
+    def _spell(self, pts, now: float) -> None:
+        """One frame of letters. A sentence goes to JARVIS when you take your hand out of shot."""
+        if self.speller is None:
+            return
+        news = self.speller.feed(pts, now)
+        if news.get("letter"):
+            self.emit("gesture", f"{news['spelled']}")
+        elif news.get("word"):
+            self.emit("gesture", f"{news['word']}  ({self.speller.sentence()})")
+
+        if pts is not None:
+            self._away_since = 0.0
+            return
+        if self._away_since == 0.0:
+            self._away_since = now
+            return
+        sentence = self.speller.sentence().strip()
+        if sentence and now - self._away_since >= self.SEND_AFTER:
+            self._away_since = 0.0
+            self.speller.clear()
+            self.emit("gesture", f"Spelled: {sentence}")
+            self._fire_async(self.runner, sentence.lower())
+
+    def _draw_spelling(self, frame, cv2, pts) -> None:
+        """What you have spelled so far, on the preview, because you cannot hear me say it."""
+        if self.speller is None:
+            return
+        held = ""
+        shape = None
+        try:
+            from core.signs import shape_of
+            shape = shape_of(pts) if pts is not None else None
+        except Exception:
+            shape = None
+        if shape:
+            guess, score = self.speller.alphabet.read(shape)
+            if guess:
+                held = f"{guess}  {int(score * 100)}%"
+        height, width = frame.shape[:2]
+        cv2.rectangle(frame, (0, height - 74), (width, height), (14, 10, 6), -1)
+        cv2.putText(frame, self.speller.sentence()[-40:] or "...", (12, height - 40),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 210, 140), 2, cv2.LINE_AA)
+        cv2.putText(frame, held, (12, height - 12),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (180, 230, 255), 1, cv2.LINE_AA)
 
     # ---- actions ------------------------------------------------------------------------------
 
@@ -957,7 +1037,8 @@ class GestureController:
                                  "hand control.")
         self.emit("gesture", "Hand control on - point to move, pinch to click, open-then-close to grab, "
                              "two fingers to scroll, flick 3 fingers for tabs, thumbs-up for the keyboard, "
-                             "hold an open palm to stop.")
+                             "hold an open palm to stop. Say or type 'start fingerspelling' to spell to "
+                             "me instead of pointing.")
         try:
             from core.config import load_settings
             settings = load_settings()
@@ -978,6 +1059,15 @@ class GestureController:
                 continue
             now = time.time()
             pts, world = tracker.detect(frame, cv2)
+            if self.signing:
+                self._spell(pts, now)
+                if gui:
+                    self._draw_spelling(frame, cv2, pts)
+                    self._draw_landmarks(frame, cv2, hand, pts)
+                diag.frame(now, pts is not None, "spelling", [])
+                if self._show(cv2, frame, gui) is None:
+                    break
+                continue                      # spelling, not pointing: the cursor is left alone
             acts = hand.update(pts, now, world)
             if (hand.keyboard is not None) != kb_shown:
                 kb_shown = hand.keyboard is not None
