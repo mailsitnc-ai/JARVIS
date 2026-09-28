@@ -76,7 +76,13 @@ main {
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
 }
 .card:first-child { flex: 0 1 auto; }
-#taskcard { flex: 1 1 auto; }
+/* The two on the left share the height: what is queued above, what is happening below. */
+#taskcard { flex: 1 1 40%; }
+#activitycard { flex: 1 1 60%; }
+/* On the right, the lights keep their full height and memory gives way - a system row that is
+   cut in half tells you nothing, while a shorter list of memories is still a list of memories. */
+.column.right .card { flex: 0 0 auto; }
+.column.right #memorycard { flex: 0 1 auto; }
 .cardhead {
   display: flex; align-items: center; justify-content: space-between;
   padding: 13px 16px 10px;
@@ -116,6 +122,34 @@ main {
 .rows .name { font-size: 13px; }
 .rows .state { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--good); }
 .rows .state.off { color: var(--hot); }
+
+/* ---- the activity feed: the running commentary, always there, never in the way ----------- */
+.live {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: rgba(120, 190, 255, .28);
+}
+.live.on { background: var(--blue); box-shadow: 0 0 10px var(--blue);
+           animation: pulse 1.1s ease-in-out infinite; }
+
+.feed .line {
+  display: flex; gap: 10px; padding: 6px 0; font-size: 12px;
+  border-bottom: 1px solid rgba(90, 170, 255, .07);
+}
+.feed .line:last-child { border-bottom: none; }
+.feed .line[data-id] { cursor: pointer; }
+.feed .line[data-id]:hover { background: rgba(73, 184, 255, .07); }
+.feed .when { flex: none; color: rgba(111, 136, 168, .75); font-variant-numeric: tabular-nums; }
+/* Three lines and no more. One answer that runs to a paragraph would otherwise push everything
+   else out of sight, which is the opposite of what this card is for; the whole of it is a click
+   away in the task sheet. */
+.feed .what {
+  color: var(--quiet); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.feed .line.begin .what { color: var(--ink); }
+.feed .line.done .what { color: var(--good); }
+.feed .line.failed .what { color: var(--bad); }
+.feed .line.said .what { color: var(--cyan); }
 
 /* a task, live */
 .task {

@@ -4,7 +4,7 @@
 const KEY = window.JARVIS_KEY;
 const $ = (id) => document.getElementById(id);
 const tasks = new Map();          /* id -> task, newest first in the DOM */
-let busy = false;
+let busy = false, primed = false;
 
 /* ---- the reactor ------------------------------------------------------------------------ */
 const canvas = $('reactor'), ctx = canvas.getContext('2d');
@@ -416,6 +416,74 @@ function say(text) {
   say.timer = setTimeout(() => box.classList.remove('show'), 9000);
 }
 
+/* ---- the activity feed -------------------------------------------------------------------
+   What JARVIS is doing while you are doing something else. It is a card rather than a popup on
+   purpose: work that interrupts you to prove it happened has taken more from you than it gave.
+   Open a line to see the whole of that task, whenever you want to and not before.
+
+   Hand control is the one thing that stays out of here. It isn't background work - it is you,
+   driving, in real time, with the pointer under your hand - and its running commentary would bury
+   everything else. It reports on screen as it always has, and the detail sheet still keeps it. */
+
+const FEED_LINES = 200, QUIET_STAGE = 'gesture';
+const announced = new Map();     /* task id -> the state we have already put in the feed */
+let latest = '';
+
+function clock(at) {
+  return new Date((at || Date.now() / 1000) * 1000)
+    .toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+}
+
+function activity(kind, text, id, at) {
+  const box = $('activity');
+  if (box.dataset.live !== 'yes') { box.innerHTML = ''; box.dataset.live = 'yes'; }
+  /* stay pinned to the newest line, unless the reader has scrolled up to look at something */
+  const pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 28;
+  const line = document.createElement('div');
+  line.className = 'line' + (kind ? ' ' + kind : '');
+  if (id) { line.dataset.id = id; latest = id; }
+  line.innerHTML = `<span class="when">${clock(at)}</span><span class="what">${esc(text)}</span>`;
+  box.appendChild(line);
+  while (box.children.length > FEED_LINES) box.removeChild(box.firstChild);
+  if (pinned) box.scrollTop = box.scrollHeight;
+}
+
+/* One line when a task starts, one when it ends, and nothing in between it hasn't earned. */
+function noteTask(t, quiet) {
+  if (announced.get(t.id) === t.state) return;
+  const first = !announced.has(t.id);
+  announced.set(t.id, t.state);
+  if (quiet) return;
+  if (t.state === 'running' && first) activity('begin', '\u25b8 ' + t.text, t.id, t.started);
+  else if (t.state === 'done') activity('done', '\u2713 ' + t.text, t.id, t.finished);
+  else if (t.state === 'failed') activity('failed', '\u2715 ' + t.text, t.id, t.finished);
+}
+
+/* On the first load, fill the card with what already happened, so opening the window tells you
+   where things stand instead of showing you an empty box. */
+function primeFeed(all) {
+  const recent = [...all].sort((a, b) => a.started - b.started).slice(-8);
+  for (const t of recent) {
+    announced.delete(t.id);
+    activity('begin', '\u25b8 ' + t.text, t.id, t.started);
+    for (const step of t.steps || []) {
+      if (step.stage !== QUIET_STAGE) activity('', step.text, t.id, step.at);
+    }
+    if (t.state === 'done' || t.state === 'failed') {
+      activity(t.state, (t.state === 'done' ? '\u2713 ' : '\u2715 ') + t.text, t.id, t.finished);
+      if (t.answer) activity('said', t.answer, t.id, t.finished);
+    }
+    announced.set(t.id, t.state);
+  }
+}
+
+function clearFeed() {
+  const box = $('activity');
+  box.dataset.live = 'no';
+  box.innerHTML = '<p class="quiet">Nothing has happened yet.</p>';
+  announced.clear(); latest = '';
+}
+
 /* ---- talking to the engine -------------------------------------------------------------- */
 async function refresh() {
   try {
@@ -427,6 +495,10 @@ async function refresh() {
     facts($('memory'), s.memory || []);
     (s.tasks || []).forEach(t => tasks.set(t.id, t));
     paintTasks();
+    if (!primed) { primed = true; primeFeed(s.tasks || []); }
+    else (s.tasks || []).forEach(t => noteTask(t, true));   /* keep up, quietly: the stream speaks */
+    $('livepip').classList.toggle('on',
+      [...tasks.values()].some(t => t.state === 'running'));
     $('onlinedot').classList.remove('off');
     $('online').textContent = 'ONLINE';
   } catch (e) {
@@ -442,6 +514,7 @@ function listen() {
     if (m.kind === 'task') {
       tasks.set(m.task.id, m.task);
       paintTasks();
+      noteTask(m.task);
       if ($('sheet').classList.contains('show') && $('sheet').dataset.id === m.task.id) {
         openTask(m.task.id);
       }
@@ -449,13 +522,17 @@ function listen() {
     } else if (m.kind === 'step') {
       const t = tasks.get(m.id);
       if (t) {
-        (t.steps = t.steps || []).push({stage: m.stage, text: m.text});
+        (t.steps = t.steps || []).push({stage: m.stage, text: m.text, at: Date.now() / 1000});
         paintTasks();
         if ($('sheet').classList.contains('show') && $('sheet').dataset.id === m.id) openTask(m.id);
       }
+      /* work started from the phone or by voice has no task on this screen, and is exactly the
+         kind of thing this card exists to show - so the line goes up either way */
+      if (m.stage !== QUIET_STAGE) activity('', m.text, m.id);
       want = 0.9;
     } else if (m.kind === 'answer') {
       say(m.text);
+      activity('said', m.text, m.id);
       want = 0.2;
     } else if (m.kind === 'confirm') {
       $('asking').textContent = m.summary || 'JARVIS wants to do something.';
@@ -466,7 +543,7 @@ function listen() {
     } else if (m.kind === 'confirmed') {
       if ($('permit').dataset.id === m.id) $('permit').classList.remove('show');
     } else if (m.kind === 'reset') {
-      tasks.clear(); paintTasks();
+      tasks.clear(); paintTasks(); clearFeed();
       $('saying').classList.remove('show');
       say('Clean slate, sir.');
     } else if (m.kind === 'voice') {
@@ -475,6 +552,15 @@ function listen() {
   };
   stream.onerror = () => { $('onlinedot').classList.add('off'); };
 }
+
+$('activity').addEventListener('click', (e) => {
+  const line = e.target.closest('.line');
+  if (line && line.dataset.id && tasks.has(line.dataset.id)) openTask(line.dataset.id);
+});
+$('showlatest').onclick = () => {
+  if (latest && tasks.has(latest)) openTask(latest);
+  else say('Nothing to open yet, sir.');
+};
 
 $('askform').addEventListener('submit', async (e) => {
   e.preventDefault();
