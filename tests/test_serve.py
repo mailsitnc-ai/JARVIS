@@ -259,14 +259,14 @@ class ShortcutsFireTests(unittest.TestCase):
     def setUp(self):
         self.headless = serve.Headless(Settings())
 
-    def wire(self):
+    def wire(self, error=None):
         """Stand in for the real listeners and hand back {keys: the callback they were given}."""
         held = {}
 
         class FakeListener:
             def __init__(self, spec, callback, hotkey_id=None, name=None):
                 held[spec] = callback
-                self.spec, self.error, self.ready = spec, None, _Ready()
+                self.spec, self.error, self.ready = spec, error, _Ready()
 
             def start(self):
                 pass
@@ -287,6 +287,47 @@ class ShortcutsFireTests(unittest.TestCase):
         held["ctrl+shift+j"]()
         self.assertEqual(done, ["summon"])
         self.assertEqual(self.headless.heard["ctrl+shift+j"], 1)
+
+    def test_the_ones_macos_refuses_come_back_as_failures(self):
+        self.wire(error="no Input Monitoring")
+        self.headless.summon = self.headless.interrupt = self.headless.forget = lambda: None
+        failed = self.headless.hotkeys(retry=0.0)
+        self.assertEqual([what for _, _, _, what in failed],
+                         ["summon", "interrupt", "reset"])
+
+    def test_a_refused_shortcut_is_still_listed_so_the_check_can_report_it(self):
+        self.wire(error="no Input Monitoring")
+        self.headless.summon = self.headless.interrupt = self.headless.forget = lambda: None
+        self.headless.hotkeys(retry=0.0)
+        self.assertEqual(len(self.headless.listeners), 3)
+        self.assertTrue(all(listener.error for listener in self.headless.listeners))
+
+    def test_trying_again_replaces_the_listener_rather_than_piling_up(self):
+        """Switching Input Monitoring on should make the shortcuts work, not make six of them."""
+        self.wire(error="no Input Monitoring")
+        self.headless.summon = self.headless.interrupt = self.headless.forget = lambda: None
+        failed = self.headless.hotkeys(retry=0.0)
+        self.wire(error=None)
+        again = self.headless.hotkeys(failed, retry=0.0)
+        self.assertEqual(again, [])
+        self.assertEqual(len(self.headless.listeners), 3)
+        self.assertFalse(any(listener.error for listener in self.headless.listeners))
+
+    def test_it_stops_asking_once_macos_says_yes(self):
+        self.wire(error=None)
+        self.headless.summon = lambda: None
+        serve.STOP.clear()
+        self.addCleanup(serve.STOP.clear)
+        self.headless.keep_trying([("ctrl+shift+j", lambda: None, 1, "summon")], gap=0.01)
+        self.assertEqual([listener.spec for listener in self.headless.listeners], ["ctrl+shift+j"])
+
+    def test_it_gives_up_asking_when_jarvis_is_told_to_stop(self):
+        self.wire(error="no Input Monitoring")
+        self.headless.summon = lambda: None
+        serve.STOP.set()
+        self.addCleanup(serve.STOP.clear)
+        self.headless.keep_trying([("ctrl+shift+j", lambda: None, 1, "summon")], gap=30)
+        self.assertEqual(self.headless.listeners, [])       # it never even tried
 
     def test_an_action_that_throws_is_still_counted_and_does_not_escape(self):
         held = self.wire()

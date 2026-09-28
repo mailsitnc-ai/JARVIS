@@ -247,7 +247,24 @@ class Headless:
         from core import webui
         webui.forget()
 
-    def hotkeys(self) -> None:
+    def remember(self, listener) -> None:
+        """Hold on to the listener for this shortcut, in place of any earlier attempt at it."""
+        self.listeners = [old for old in self.listeners if old.spec != listener.spec]
+        self.listeners.append(listener)
+
+    def keep_trying(self, failed: list, gap: float) -> None:
+        """Ask macOS again every so often, until it says yes or JARVIS is asked to stop."""
+        while failed and not STOP.wait(gap):
+            failed = self.hotkeys(failed, retry=0.0)
+        if not failed:
+            log.info("the shortcuts are working now - macOS let us hear the keyboard")
+
+    def hotkeys(self, wanted: list | None = None, retry: float = 30.0) -> list:
+        """Start the global shortcuts, and give back the ones macOS would not allow.
+
+        A refusal is not final. Input Monitoring can be switched on at any moment - after a rebuilt
+        app bundle it has to be - and when it is, the shortcuts should simply start working. Being
+        told to restart JARVIS to pick up a permission is the sort of thing that gets left undone."""
         from window_manager.hotkey import HotkeyListener
 
         def announced(what, spec, action):
@@ -262,12 +279,14 @@ class Headless:
                     log.exception("%s shortcut failed", what)
             return fired
 
-        wanted = [(str(self.settings.get("window.hotkey", "ctrl+shift+j")), self.summon,
-                   0x4A41, "summon"),
-                  (str(self.settings.get("window.interrupt_hotkey", "ctrl+shift+c")),
-                   self.interrupt, 0x4A42, "interrupt"),
-                  (str(self.settings.get("window.reset_hotkey", "ctrl+shift+r")),
-                   self.forget, 0x4A43, "reset")]
+        if wanted is None:
+            wanted = [(str(self.settings.get("window.hotkey", "ctrl+shift+j")), self.summon,
+                       0x4A41, "summon"),
+                      (str(self.settings.get("window.interrupt_hotkey", "ctrl+shift+c")),
+                       self.interrupt, 0x4A42, "interrupt"),
+                      (str(self.settings.get("window.reset_hotkey", "ctrl+shift+r")),
+                       self.forget, 0x4A43, "reset")]
+        failed = []
         for spec, action, ident, what in wanted:
             try:
                 listener = HotkeyListener(spec, announced(what, spec, action), hotkey_id=ident,
@@ -277,11 +296,17 @@ class Headless:
                 listener.ready.wait(3)
                 if listener.error:
                     log.warning("%s shortcut (%s): %s", what, spec, listener.error)
+                    failed.append((spec, action, ident, what))
                 else:
                     log.info("%s on %s", what, spec)
-                self.listeners.append(listener)
+                self.remember(listener)
             except Exception as exc:
                 log.warning("%s shortcut unavailable: %s", what, exc)
+                failed.append((spec, action, ident, what))
+        if failed and retry:
+            threading.Thread(target=self.keep_trying, args=(failed, retry),
+                             name="jarvis-shortcuts", daemon=True).start()
+        return failed
 
     def shortcut_check(self, wait: float = 2.0) -> dict:
         """Are the global shortcuts really arriving? Press each one and see whether it comes back.

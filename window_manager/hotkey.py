@@ -406,7 +406,8 @@ class HotkeyListener(threading.Thread):
                    "Input Monitoring (an entry left over from an older build is still a refusal)"
                    if access == 1 else
                    "say yes to the Input Monitoring request macOS is about to show you")
-                + ", then restart JARVIS. Until then, summon me from the menu or say 'Jarvis'.")
+                + ". I will keep asking, so there is no need to restart me; until then, "
+                  "summon me from the Dock or say 'Jarvis'.")
             self.ready.set()
             return
         debug = None
