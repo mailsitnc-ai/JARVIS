@@ -133,6 +133,178 @@ class ControlPortTests(unittest.TestCase):
     def test_nonsense_is_refused(self):
         self.assertFalse(self.headless.on_command("make me a sandwich")["ok"])
 
+    def test_the_shortcuts_can_be_checked_from_outside(self):
+        self.headless.shortcut_check = lambda: {"ok": True, "shortcuts": {}}
+        self.assertTrue(self.headless.on_command("shortcuts")["ok"])
+
+
+class OneWindowTests(unittest.TestCase):
+    """Summoning must raise the window that is there, never add a second one."""
+
+    def setUp(self):
+        self.headless = serve.Headless(Settings())
+
+    def test_a_window_this_run_started_is_raised(self):
+        raised, opened = [], []
+        self.headless.viewer = type("P", (), {"pid": 4321, "poll": lambda self: None})()
+        self.headless.front = lambda pid: raised.append(pid) or True
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        self.headless.summon()
+        self.assertEqual(raised, [4321])
+        self.assertEqual(opened, [])
+
+    def test_a_window_left_by_an_earlier_run_is_raised_too(self):
+        """The engine restarts far more often than the window does."""
+        raised, opened = [], []
+        self.headless.viewer = None
+        self.headless.viewer_pid = staticmethod(lambda: 999)
+        self.headless.front = lambda pid: raised.append(pid) or True
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        self.headless.summon()
+        self.assertEqual(raised, [999])
+        self.assertEqual(opened, [])
+
+    def test_with_no_window_anywhere_one_is_opened(self):
+        opened = []
+        self.headless.viewer = None
+        self.headless.viewer_pid = staticmethod(lambda: None)
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        self.headless.summon()
+        self.assertEqual(opened, [1])
+
+    def test_a_window_that_refuses_to_come_forward_is_replaced(self):
+        opened = []
+        self.headless.viewer = None
+        self.headless.viewer_pid = staticmethod(lambda: 999)
+        self.headless.front = lambda pid: False
+        self.headless.desk_open = lambda *a, **k: opened.append(1)
+        self.headless.summon()
+        self.assertEqual(opened, [1])
+
+    def test_it_never_reports_its_own_pid(self):
+        self.assertNotEqual(self.headless.viewer_pid(), __import__("os").getpid())
+
+
+class Listener:
+    def __init__(self, spec, role, error=None):
+        self.spec, self.role, self.error = spec, role, error
+
+
+class ShortcutCheckTests(unittest.TestCase):
+    """Registering a shortcut is not receiving one, so the check presses the keys for real."""
+
+    def setUp(self):
+        from core import oslayer
+
+        self.oslayer = oslayer
+        self.was = oslayer.key_press
+        self.addCleanup(lambda: setattr(oslayer, "key_press", self.was))
+        self.headless = serve.Headless(Settings())
+        self.pressed = []
+
+    def press(self, arrives=True):
+        def key_press(key, modifiers=()):
+            self.pressed.append((key, tuple(modifiers)))
+            if arrives:
+                spec = "+".join(list(modifiers) + [key])
+                self.headless.heard[spec] = self.headless.heard.get(spec, 0) + 1
+            return True
+        self.oslayer.key_press = key_press
+
+    def test_a_shortcut_that_arrives_is_reported_as_heard(self):
+        self.press(arrives=True)
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon")]
+        out = self.headless.shortcut_check(wait=0.5)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["shortcuts"]["summon"],
+                         {"keys": "ctrl+shift+j", "state": "heard"})
+        self.assertEqual(self.pressed[0], ("j", ("ctrl", "shift")))
+
+    def test_a_shortcut_that_never_arrives_is_a_failure(self):
+        self.press(arrives=False)
+        self.headless.listeners = [Listener("ctrl+shift+c", "interrupt")]
+        out = self.headless.shortcut_check(wait=0.1)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["shortcuts"]["interrupt"]["state"], "pressed, never arrived")
+        self.assertEqual(len(self.pressed), 2)      # and it was given a second chance
+
+    def test_a_listener_that_never_started_says_why(self):
+        self.press(arrives=True)
+        self.headless.listeners = [Listener("ctrl+shift+r", "reset", error="no Input Monitoring")]
+        out = self.headless.shortcut_check(wait=0.1)
+        self.assertFalse(out["ok"])
+        self.assertIn("no Input Monitoring", out["shortcuts"]["reset"]["state"])
+        self.assertEqual(self.pressed, [])          # nothing to press it at
+
+    def test_keys_that_cannot_be_pressed_are_not_called_broken(self):
+        self.oslayer.key_press = lambda key, modifiers=(): False
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon")]
+        out = self.headless.shortcut_check(wait=0.1)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["shortcuts"]["summon"]["state"], "couldn't press it to find out")
+
+    def test_every_shortcut_is_checked(self):
+        self.press(arrives=True)
+        self.headless.listeners = [Listener("ctrl+shift+j", "summon"),
+                                   Listener("ctrl+shift+c", "interrupt"),
+                                   Listener("ctrl+shift+r", "reset")]
+        out = self.headless.shortcut_check(wait=0.5)
+        self.assertEqual(sorted(out["shortcuts"]), ["interrupt", "reset", "summon"])
+        self.assertTrue(out["ok"])
+
+
+class ShortcutsFireTests(unittest.TestCase):
+    """What a pressed key actually does, and that a broken action can't take the daemon down."""
+
+    def setUp(self):
+        self.headless = serve.Headless(Settings())
+
+    def wire(self):
+        """Stand in for the real listeners and hand back {keys: the callback they were given}."""
+        held = {}
+
+        class FakeListener:
+            def __init__(self, spec, callback, hotkey_id=None, name=None):
+                held[spec] = callback
+                self.spec, self.error, self.ready = spec, None, _Ready()
+
+            def start(self):
+                pass
+
+        import window_manager.hotkey as hotkey
+        was = hotkey.HotkeyListener
+        hotkey.HotkeyListener = FakeListener
+        self.addCleanup(lambda: setattr(hotkey, "HotkeyListener", was))
+        return held
+
+    def test_pressing_a_shortcut_runs_it_and_is_counted(self):
+        held = self.wire()
+        done = []
+        self.headless.summon = lambda: done.append("summon")
+        self.headless.interrupt = lambda: None
+        self.headless.forget = lambda: None
+        self.headless.hotkeys()
+        held["ctrl+shift+j"]()
+        self.assertEqual(done, ["summon"])
+        self.assertEqual(self.headless.heard["ctrl+shift+j"], 1)
+
+    def test_an_action_that_throws_is_still_counted_and_does_not_escape(self):
+        held = self.wire()
+
+        def explode():
+            raise RuntimeError("no window server")
+        self.headless.summon = explode
+        self.headless.interrupt = lambda: None
+        self.headless.forget = lambda: None
+        self.headless.hotkeys()
+        held["ctrl+shift+j"]()                              # must not raise
+        self.assertEqual(self.headless.heard["ctrl+shift+j"], 1)
+
+
+class _Ready:
+    def wait(self, _timeout=None):
+        return True
+
 
 if __name__ == "__main__":
     unittest.main()

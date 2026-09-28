@@ -36,6 +36,7 @@ class Headless:
         self.jarvis = None
         self.viewer = None          # the interface window, when one is open
         self.listeners: list = []   # the global shortcuts
+        self.heard: dict = {}       # how many times each shortcut has actually arrived
         self.started = time.time()
 
     # ---- the engine ------------------------------------------------------------------------------
@@ -125,6 +126,8 @@ class Headless:
         if head in ("clear", "reset", "refresh"):
             self.forget()
             return {"ok": True}
+        if head == "shortcuts":
+            return self.shortcut_check()
         return {"ok": False, "error": f"unknown command {command!r}"}
 
     # ---- the channels ----------------------------------------------------------------------------
@@ -160,11 +163,19 @@ class Headless:
 
 
     # ---- the screen -------------------------------------------------------------------------
-    def desk_open(self, fullscreen: bool = True) -> bool:
-        """Put the interface on the screen. A child of this process inherits the window session."""
+    def desk_open(self, fullscreen: bool | None = None) -> bool:
+        """Put the interface on the screen. A child of this process inherits the window session.
+
+        Started through our own little app bundle rather than bare `python3`, so the Dock says
+        JARVIS and shows the reactor instead of a python rocket."""
         import subprocess
 
-        argv = [sys.executable, str(ROOT / "jarvis.py"), "desk", "--viewer"]
+        from ui import appbundle
+
+        if fullscreen is None:
+            fullscreen = bool(self.settings.get("desk.fullscreen", False))
+        python = appbundle.ensure() or sys.executable
+        argv = [str(python), str(ROOT / "jarvis.py"), "desk", "--viewer"]
         if fullscreen:
             argv.append("--fullscreen")
         try:
@@ -175,15 +186,44 @@ class Headless:
             log.exception("couldn't open the interface")
             return False
 
+    @staticmethod
+    def viewer_pid() -> int | None:
+        """A window that is already open - including one this process did not start.
+
+        After the engine restarts, the window it left behind is still on the screen and still
+        talking to 127.0.0.1; opening a second one would give you two of everything."""
+        import subprocess
+
+        try:
+            found = subprocess.run(["pgrep", "-f", "jarvis[.]py desk --viewer"],
+                                   capture_output=True, text=True, timeout=5)
+        except Exception:
+            return None
+        mine = os.getpid()
+        for line in found.stdout.split():
+            if line.isdigit() and int(line) != mine:
+                return int(line)
+        return None
+
+    @staticmethod
+    def front(pid: int) -> bool:
+        """Raise a window that is already open. False if macOS wouldn't do it."""
+        import subprocess
+
+        try:
+            done = subprocess.run(["osascript", "-e",
+                                   'tell application "System Events" to set frontmost of '
+                                   '(first process whose unix id is %d) to true' % pid],
+                                  capture_output=True, timeout=10)
+        except Exception:
+            return False
+        return done.returncode == 0
+
     def summon(self) -> None:
         """Ctrl+Shift+J. Bring the interface up - or back, if it was closed."""
         alive = self.viewer is not None and self.viewer.poll() is None
-        if alive:
-            import subprocess
-            subprocess.run(["osascript", "-e",
-                            'tell application "System Events" to set frontmost of '
-                            '(first process whose unix id is %d) to true' % self.viewer.pid],
-                           capture_output=True)
+        pid = self.viewer.pid if alive else self.viewer_pid()
+        if pid and self.front(pid):
             return
         self.desk_open()
 
@@ -210,6 +250,18 @@ class Headless:
     def hotkeys(self) -> None:
         from window_manager.hotkey import HotkeyListener
 
+        def announced(what, spec, action):
+            """Say in the log that the key was heard, so a shortcut that registers but never
+            arrives can be told apart from one that arrives and then fails."""
+            def fired():
+                log.info("%s shortcut pressed", what)
+                self.heard[spec] = self.heard.get(spec, 0) + 1
+                try:
+                    action()
+                except Exception:
+                    log.exception("%s shortcut failed", what)
+            return fired
+
         wanted = [(str(self.settings.get("window.hotkey", "ctrl+shift+j")), self.summon,
                    0x4A41, "summon"),
                   (str(self.settings.get("window.interrupt_hotkey", "ctrl+shift+c")),
@@ -218,7 +270,9 @@ class Headless:
                    self.forget, 0x4A43, "reset")]
         for spec, action, ident, what in wanted:
             try:
-                listener = HotkeyListener(spec, action, hotkey_id=ident, name=f"jarvis-{what}")
+                listener = HotkeyListener(spec, announced(what, spec, action), hotkey_id=ident,
+                                          name=f"jarvis-{what}")
+                listener.role = what
                 listener.start()
                 listener.ready.wait(3)
                 if listener.error:
@@ -228,6 +282,46 @@ class Headless:
                 self.listeners.append(listener)
             except Exception as exc:
                 log.warning("%s shortcut unavailable: %s", what, exc)
+
+    def shortcut_check(self, wait: float = 2.0) -> dict:
+        """Are the global shortcuts really arriving? Press each one and see whether it comes back.
+
+        Registering a shortcut is not the same as receiving it: macOS hands out an event tap that
+        can sit there hearing nothing at all, with no error anywhere - which is exactly how these
+        failed before. The only honest test is to press the keys, so that is what this does. They
+        are real keystrokes, so whatever window is in front sees them too."""
+        from core import oslayer
+        from window_manager.hotkey import HotkeyListener
+
+        found = {}
+        for listener in self.listeners:
+            spec, role = listener.spec, getattr(listener, "role", listener.spec)
+            state = "heard"
+            if listener.error:
+                state = f"not listening: {listener.error}"
+            else:
+                mods, main = HotkeyListener.parse_spec(spec)
+                before = self.heard.get(spec, 0)
+                if not main:
+                    state = "unreadable"
+                else:
+                    # Twice, with a breath in between: a synthetic keystroke sent in the same
+                    # instant as the one before it does get dropped now and then, and one dropped
+                    # press is not a broken shortcut. A shortcut nothing is listening for has an
+                    # error on its listener and never reaches here.
+                    for attempt in range(2):
+                        time.sleep(0.4)
+                        if not oslayer.key_press(main, sorted(mods)):
+                            state = "couldn't press it to find out"
+                            break
+                        deadline = time.time() + wait
+                        while time.time() < deadline and self.heard.get(spec, 0) == before:
+                            time.sleep(0.05)
+                        if self.heard.get(spec, 0) > before:
+                            break
+                        state = "pressed, never arrived"
+            found[role] = {"keys": spec, "state": state}
+        return {"ok": all(f["state"] == "heard" for f in found.values()), "shortcuts": found}
 
     def voice(self) -> None:
         """Say "Jarvis, ..." out loud, as before - the ear is the engine's, not the window's."""
@@ -305,7 +399,7 @@ def run(settings=None, desktop: bool = False) -> int:
         engine.reminders()
         engine.hotkeys()
         if settings.get("desk.open_at_start", True):
-            engine.desk_open(fullscreen=bool(settings.get("desk.fullscreen", False)))
+            engine.summon()             # or raise the window a previous run left open
             log.info("interface opened on the screen")
     try:
         while not STOP.wait(1.0):

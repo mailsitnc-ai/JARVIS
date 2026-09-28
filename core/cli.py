@@ -166,6 +166,33 @@ def cmd_interrupt(_args) -> int:
     return _control("interrupt", start_if_missing=False)
 
 
+def cmd_shortcuts(_args) -> int:
+    """Press Ctrl+Shift+J/C/R for you and report which ones JARVIS actually heard."""
+    from window_manager import ipc
+
+    reply = ipc.send("shortcuts", timeout=20)
+    if reply is None:
+        print("JARVIS is not running, so nothing is listening. Start it with: jarvis on")
+        return 1
+    found = reply.get("shortcuts") or {}
+    if not found:
+        print("No shortcuts are registered at all.")
+        return 1
+    means = {"summon": "brings the window up", "interrupt": "stops what it is doing",
+             "reset": "clears the screen and the conversation"}
+    for role, how in found.items():
+        state = how.get("state", "?")
+        mark = "ok  " if state == "heard" else "FAIL"
+        print(f"  [{mark}] {how.get('keys', ''):<16} {means.get(role, role)} - {state}")
+    if not reply.get("ok"):
+        print("\nA shortcut that registers but never arrives means macOS isn't passing keys on:")
+        print("  System Settings > Privacy & Security > Input Monitoring - switch JARVIS on,")
+        print("  then: jarvis stop   (it comes back by itself a few seconds later)")
+        return 1
+    print("\nAll three are arriving.")
+    return 0
+
+
 def cmd_daemon(args) -> int:
     from window_manager import ipc
 
@@ -821,6 +848,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("off", cmd_off, "hide JARVIS and restore your window"),
         ("stop", cmd_stop, "quit the background JARVIS process"),
         ("interrupt", cmd_interrupt, "stop whatever JARVIS is currently doing"),
+        ("shortcuts", cmd_shortcuts, "press each global shortcut and report which ones arrive"),
         ("chat", cmd_chat, "chat with JARVIS in this terminal"),
     ]:
         sub.add_parser(name, help=text).set_defaults(func=func)

@@ -38,21 +38,36 @@ def in_browser(url: str, why: str = "") -> int:
     return 0
 
 
+def in_our_bundle() -> bool:
+    """Are we running as JARVIS.app? Then macOS already has the name and the icon."""
+    try:
+        from Foundation import NSBundle
+
+        info = NSBundle.mainBundle().infoDictionary() or {}
+        return str(info.get("CFBundleName") or "") == "JARVIS"
+    except Exception:
+        return False
+
+
 def wear_the_face() -> None:
-    """Give the window a name and a face in the Dock, instead of a bare python rocket."""
+    """Give the window a name and a face in the Dock, instead of a bare python rocket.
+
+    Launched through our bundle (the ordinary way - see ui/appbundle.py) there is nothing to do but
+    ask for a Dock tile. Launched as a bare `python3` from a terminal, we do what can be done from
+    inside the process: a name, and the reactor drawn at run time."""
     try:
         from AppKit import NSApplication, NSImage
-        from Foundation import NSData
+        from Foundation import NSData, NSProcessInfo
 
-        from core.talk import icon_png
-
-        from Foundation import NSProcessInfo
-
-        NSProcessInfo.processInfo().setProcessName_("JARVIS")   # not "Python" in the Dock
         app = NSApplication.sharedApplication()
         app.setActivationPolicy_(0)            # a real app: Dock icon, cmd-tab, menu bar
-        data = NSData.dataWithBytes_length_(icon_png(512), len(icon_png(512)))
-        picture = NSImage.alloc().initWithData_(data)
+        if in_our_bundle():
+            return
+        from core.talk import icon_png
+
+        NSProcessInfo.processInfo().setProcessName_("JARVIS")
+        drawn = icon_png(512)
+        picture = NSImage.alloc().initWithData_(NSData.dataWithBytes_length_(drawn, len(drawn)))
         if picture is not None:
             app.setApplicationIconImage_(picture)
     except Exception:
