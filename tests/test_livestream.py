@@ -153,16 +153,32 @@ class TellingTheWindowTests(unittest.TestCase):
         self.said = []
 
     def test_it_says_when_it_starts_and_when_it_ends(self):
-        live = livestream.Stream(fps=40, idle=0.2, on_change=self.said.append)
+        live = livestream.Stream(fps=40, idle=0.2,
+                                 on_change=lambda on, why="": self.said.append((on, why)))
         self.addCleanup(live.stop)
         live.touch()
         end = time.time() + 3.0
-        while time.time() < end and self.said[-1:] != [False]:
+        while time.time() < end and not (self.said and self.said[-1][0] is False):
             time.sleep(0.02)
-        self.assertEqual(self.said, [True, False])
+        self.assertEqual(self.said, [(True, ""), (False, "done")])
+
+    def test_it_says_when_it_was_cut_short_rather_than_finished(self):
+        """Hand control takes the screen away; the window must not grab it back."""
+        live = livestream.Stream(fps=40, idle=5.0,
+                                 on_change=lambda on, why="": self.said.append((on, why)))
+        self.addCleanup(live.stop)
+        live.touch()
+        end = time.time() + 2.0
+        while time.time() < end and not self.said:
+            time.sleep(0.02)
+        live.stop()
+        end = time.time() + 2.0
+        while time.time() < end and len(self.said) < 2:
+            time.sleep(0.02)
+        self.assertEqual(self.said[-1], (False, "cut"))
 
     def test_a_listener_that_throws_does_not_stop_the_picture(self):
-        def cross(_on):
+        def cross(_on, _why=""):
             raise RuntimeError("no window")
         live = livestream.Stream(fps=40, idle=1.0, on_change=cross)
         self.addCleanup(live.stop)

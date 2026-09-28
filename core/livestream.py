@@ -120,6 +120,7 @@ class Stream:
         self._frame: bytes | None = None
         self._stamp = 0.0
         self._until = 0.0
+        self._why = "done"          # how the last run ended: finished, or cut short
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -143,24 +144,28 @@ class Stream:
         """Work is definitely still going: don't let the idle timer end it."""
         self._until = max(self._until, time.monotonic() + self.idle)
 
-    def settle(self, seconds: float) -> None:
+    def settle(self, seconds: float) -> None:      # noqa: D401 - see below
         """Let the picture run on a little and then stop by itself.
 
         A task is finished the moment it has asked for something, not when the something has
         happened: "open google" is done before Chrome is on the screen. Cutting the picture at that
         instant shows you everything except the part you were waiting for."""
         if self.running():
+            self._why = "done"
             self._until = time.monotonic() + max(0.0, seconds)
 
     def start(self) -> None:
         if self.running():
             return
         self._stop.clear()
+        self._why = "done"
         self._until = max(self._until, time.monotonic() + self.idle)
         self._thread = threading.Thread(target=self._loop, name="jarvis-live", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        """Cut it short - the work was taken away rather than finished."""
+        self._why = "cut"
         self._stop.set()
         self._drop()
 
@@ -169,10 +174,10 @@ class Stream:
             self._frame = None      # the last thing it saw does not outlive the work
             self._stamp = 0.0
 
-    def _announce(self, on: bool) -> None:
+    def _announce(self, on: bool, why: str = "") -> None:
         try:
             if self.on_change:
-                self.on_change(on)
+                self.on_change(on, why)
         except Exception:
             log.debug("nobody listening for the picture starting or stopping")
 
@@ -197,4 +202,4 @@ class Stream:
                     self._stamp = time.time()
             self._stop.wait(max(0.0, gap - (time.monotonic() - start)))
         self._drop()
-        self._announce(False)
+        self._announce(False, self._why)

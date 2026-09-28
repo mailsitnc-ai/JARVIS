@@ -126,14 +126,34 @@ def follow_the_work(window, url: str) -> None:
         except Exception as exc:
             note(f"spaces={on} FAILED {exc!r}")
 
-    def raise_it(on: bool) -> None:
+    def take_the_front() -> None:
+        """Come forward as an ordinary window before letting go of the raised one.
+
+        Whatever JARVIS just drove - Chrome, usually - is the active app by the time the work ends,
+        so simply dropping the level hands it the screen and it appears in front of you the moment
+        the job is done. You were watching JARVIS; you should still be watching JARVIS."""
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+
+            AppHelper.callAfter(
+                lambda: AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True))
+        except Exception as exc:
+            note(f"front FAILED {exc!r}")
+
+    def raise_it(on: bool, why: str = "") -> None:
         if bool(on) == raised["up"]:
             return                     # nothing to change, and nothing worth writing down
         try:
+            # Coming forward first, then dropping the level: the other way round leaves a moment
+            # with nothing above the app that was being driven, which is the flash you see.
+            # Not after hand control, though - there the screen was never ours to take back.
+            if not on and why == "done":
+                take_the_front()
             window.on_top = bool(on)
             across_spaces(bool(on))
             raised["up"] = bool(on)
-            note(f"raised={on}")
+            note(f"raised={on}{'' if on else ' (' + (why or 'cut') + ')'}")
         except Exception as exc:
             note(f"on_top={on} FAILED {exc!r}")
 
@@ -153,7 +173,7 @@ def follow_the_work(window, url: str) -> None:
                         except ValueError:
                             continue
                         if message.get("kind") == "watch":
-                            raise_it(message.get("on"))
+                            raise_it(message.get("on"), str(message.get("why") or ""))
             except Exception as exc:
                 if not moaned:
                     note(f"feed dropped: {exc!r}")

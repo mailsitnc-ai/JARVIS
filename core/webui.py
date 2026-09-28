@@ -77,8 +77,9 @@ class Desk:
         self.viewer_pid = 0             # the window to look beneath, so it isn't in its own picture
         self._beneath = None
         self._beneath_at = 0.0
-        self.live = livestream.Stream(below=self.under,
-                                      on_change=lambda on: self.feed.push("watch", on=on))
+        self.live = livestream.Stream(
+            below=self.under,
+            on_change=lambda on, why="": self.feed.push("watch", on=on, why=why))
         self.tasks: list[dict] = []
         self.waiting: dict[str, dict] = {}     # approvals the screen has not answered yet
         self.started = time.time()
