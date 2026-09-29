@@ -641,6 +641,62 @@ class HandInterpreter:
         return acts
 
 
+class TwoHands:
+    """What two hands do that one cannot: pinch a picture bigger, or smaller.
+
+    Pure logic - landmarks in, actions out - so the thresholds can be argued with in a test rather
+    than in front of a webcam. Both hands have to be pinching before anything happens: hands drift
+    in and out of shot all the time, and a zoom that fires because you reached for your tea is worse
+    than no zoom at all.
+    """
+
+    PINCH = 0.42          # thumb-to-index, in palm widths, to count as holding something
+    STEP = 0.18           # how much further apart your hands must go for one step of zoom
+    SETTLE = 0.25         # seconds of both hands pinching before the first step
+
+    def __init__(self):
+        self.holding = False
+        self.since = 0.0
+        self.span = 0.0          # the distance the last step was taken at
+
+    @staticmethod
+    def _palm(points) -> float:
+        return max(1e-6, math.dist(points[0][:2], points[9][:2]))
+
+    @classmethod
+    def pinched(cls, points) -> bool:
+        return math.dist(points[4][:2], points[8][:2]) / cls._palm(points) < cls.PINCH
+
+    @staticmethod
+    def _grip(points):
+        """Where the hand is holding: between thumb and forefinger."""
+        (ax, ay), (bx, by) = points[4][:2], points[8][:2]
+        return ((ax + bx) / 2, (ay + by) / 2)
+
+    def update(self, hands, now: float) -> list:
+        """One frame. Returns [("zoom", +1 or -1)] when a step is due."""
+        if len(hands) < 2 or not all(self.pinched(h) for h in hands[:2]):
+            self.holding = False
+            return []
+        # measured against the hands themselves, so it means the same near and far from the camera
+        scale = (self._palm(hands[0]) + self._palm(hands[1])) / 2
+        (ax, ay), (bx, by) = self._grip(hands[0]), self._grip(hands[1])
+        span = math.dist((ax, ay), (bx, by)) / scale
+        if not self.holding:
+            self.holding, self.since, self.span = True, now, span
+            return []
+        if now - self.since < self.SETTLE:
+            return []
+        # A tolerance, because a movement of exactly one step lands on 0.9999999 as often as on
+        # 1.0000001, and which of those you get should not decide whether the picture zooms.
+        moved = span - self.span
+        steps = int(abs(moved) / self.STEP + 1e-6) * (1 if moved > 0 else -1)
+        if not steps:
+            return []
+        self.span += steps * self.STEP
+        return [("zoom", 1 if steps > 0 else -1)] * min(abs(steps), 3)
+
+
 class LandmarkTracker:
     """MediaPipe's hand-landmark model. `create()` returns None when mediapipe or the model file is
     missing (the caller then falls back to skin-colour counting)."""
@@ -662,7 +718,7 @@ class LandmarkTracker:
         try:
             opts = vision.HandLandmarkerOptions(
                 base_options=BaseOptions(model_asset_path=str(model), delegate=BaseOptions.Delegate.CPU),
-                running_mode=vision.RunningMode.VIDEO, num_hands=1,
+                running_mode=vision.RunningMode.VIDEO, num_hands=2,
                 min_hand_detection_confidence=0.6, min_hand_presence_confidence=0.5,
                 min_tracking_confidence=0.5)
             return cls(vision.HandLandmarker.create_from_options(opts))
@@ -670,21 +726,41 @@ class LandmarkTracker:
             return None
 
     def detect(self, frame_bgr, cv2):
-        """(2D points in the frame, 3D points in metres) for the hand in view, or (None, None).
+        """(2D points in the frame, 3D points in metres) for the leading hand, or (None, None).
 
         The 3D ("world") points are what make a finger pointed AT the camera still read as extended -
         flat 2D distances foreshorten to nothing and the hand looks like a fist."""
+        hands = self.detect_all(frame_bgr, cv2)
+        if not hands:
+            return None, None
+        return hands[0]["points"], hands[0]["world"]
+
+    def detect_all(self, frame_bgr, cv2) -> list[dict]:
+        """Every hand in view: [{points, world, side}], leftmost in the frame first.
+
+        Two hands, because one is not enough for any of the things people do with two: pinching a
+        picture bigger, or spelling in an alphabet like BSL where the other hand is half the letter.
+        The pointer still follows one hand - the first of these - so nothing that worked before
+        starts behaving differently when your other hand wanders into shot."""
         import mediapipe as mp
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         result = self._lm.detect_for_video(image, int((time.monotonic() - self._t0) * 1000))
         if not result.hand_landmarks:
-            return None, None
-        pts = [(pt.x, pt.y) for pt in result.hand_landmarks[0]]
-        world = None
-        if getattr(result, "hand_world_landmarks", None):
-            world = [(pt.x, pt.y, pt.z) for pt in result.hand_world_landmarks[0]]
-        return pts, world
+            return []
+        worlds = getattr(result, "hand_world_landmarks", None) or []
+        sides = getattr(result, "handedness", None) or []
+        hands = []
+        for i, marks in enumerate(result.hand_landmarks):
+            side = ""
+            if i < len(sides) and sides[i]:
+                side = str(getattr(sides[i][0], "category_name", "") or "").lower()
+            hands.append({"points": [(pt.x, pt.y) for pt in marks],
+                          "world": ([(pt.x, pt.y, pt.z) for pt in worlds[i]]
+                                    if i < len(worlds) else None),
+                          "side": side})
+        hands.sort(key=lambda h: h["points"][0][0])      # leftmost first, so the order is stable
+        return hands
 
 
 def fingers_up(pts) -> int:
@@ -921,6 +997,11 @@ class GestureController:
             oslayer.mouse_event(kind, pos[0], pos[1], button=act[1], clicks=act[2] if kind == "down" else 1)
         elif kind == "scroll":
             oslayer.scroll_pixels(act[1], act[2])
+        elif kind == "zoom":
+            # cmd/ctrl and plus or minus: what nearly every app means by zoom, which a raw scroll
+            # with a modifier held is not - on a Mac that zooms the whole screen instead.
+            hold = "cmd" if oslayer.IS_MAC else "ctrl"
+            oslayer.key_press("=" if act[1] > 0 else "-", [hold])
         elif kind == "identify":
             self._fire_async(self._identify, frame.copy())
         elif kind == "screenshot":
@@ -1050,6 +1131,7 @@ class GestureController:
         self._hand = hand              # so a typed/spoken command can open the keyboard
         from core.overlay import KeyboardOverlay
         overlay, floating = KeyboardOverlay(), False
+        both = TwoHands()
         kb_shown = False
         diag.line(f"pointer_speed={speed} mode={hand.mode} gain={hand.gain:.0f}")
         while not self._stop.is_set():
@@ -1058,7 +1140,11 @@ class GestureController:
                 time.sleep(0.01)
                 continue
             now = time.time()
-            pts, world = tracker.detect(frame, cv2)
+            seen = tracker.detect_all(frame, cv2)
+            pts = seen[0]["points"] if seen else None
+            world = seen[0]["world"] if seen else None
+            for act in both.update([h["points"] for h in seen], now):
+                self._perform(act, frame)
             if self.signing:
                 self._spell(pts, now)
                 if gui:
