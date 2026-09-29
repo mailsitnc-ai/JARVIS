@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.signs import Alphabet, Speller, shape_of  # noqa: E402
+from core.signs import Alphabet, Speller, pair_shape, shape_of  # noqa: E402
 
 WRIST = (0.50, 0.90)
 S = 0.20                     # palm: wrist -> middle MCP
@@ -286,6 +286,74 @@ class HandControlTests(unittest.TestCase):
         for i in range(40):
             control._spell(None, i * 0.2)
         self.assertEqual(self.ran, [])
+
+
+class TwoHandedTests(unittest.TestCase):
+    """BSL: the flat hand is half the letter, and which finger you touch is the other half."""
+
+    def setUp(self):
+        self.bsl = Alphabet.load("bsl")
+
+    def flat(self, at=0.0):
+        """A flat open hand, shifted sideways, to be touched."""
+        points = hand(index="up", middle="up", ring="up", pinky="up", thumb="out")
+        return [(x + at, y) for x, y in points]
+
+    def pointing_at(self, finger):
+        """A hand with one finger out, its tip on that finger of the flat hand."""
+        from core.signs import TIPS
+
+        passive = self.flat(0.45)
+        target = passive[TIPS[finger]]
+        active = hand(index="up")
+        tip = active[TIPS["index"]]
+        shift = (target[0] - tip[0], target[1] - tip[1])
+        return [active_point for active_point in
+                [(x + shift[0], y + shift[1]) for x, y in active]], passive
+
+    def test_the_five_vowels_are_the_five_fingers(self):
+        for finger, letter in (("thumb", "A"), ("index", "E"), ("middle", "I"),
+                               ("ring", "O"), ("pinky", "U")):
+            with self.subTest(letter=letter):
+                active, passive = self.pointing_at(finger)
+                got, score = self.bsl.read(pair_shape([active, passive]))
+                self.assertEqual(got, letter)
+                self.assertEqual(score, 1.0)
+
+    def test_one_hand_is_not_enough_for_a_two_handed_alphabet(self):
+        self.assertEqual(pair_shape([hand(index="up")]), {})
+        self.assertEqual(self.bsl.read(pair_shape([hand(index="up")])), ("", 0.0))
+
+    def test_the_pointing_hand_is_worked_out_not_assumed(self):
+        """Left-handed people spell with the other hand, and it is still the same letter."""
+        active, passive = self.pointing_at("middle")
+        one = self.bsl.read(pair_shape([active, passive]))
+        other = self.bsl.read(pair_shape([passive, active]))    # handed over in the other order
+        self.assertEqual(one[0], "I")
+        self.assertEqual(other[0], "I")
+
+    def test_hands_not_touching_is_not_a_vowel(self):
+        far = [(x + 3.0, y) for x, y in hand(index="up")]
+        shape = pair_shape([far, self.flat()])
+        self.assertEqual(shape["contact"], "")
+        self.assertNotIn(self.bsl.read(shape)[0], ("A", "E", "I", "O", "U"))
+
+    def test_the_alphabet_says_what_it_does_not_cover(self):
+        """Most BSL consonants cannot be told from landmarks alone, and the file says so."""
+        self.assertIn("NOT described", self.bsl.note)
+        self.assertLess(len(self.bsl.letters), 26)
+
+    def test_a_speller_feeds_both_hands_to_a_two_handed_alphabet(self):
+        speller = Speller(self.bsl, hold=0.2)
+        active, passive = self.pointing_at("thumb")
+        out = [speller.feed([active, passive], t / 10) for t in range(6)]
+        self.assertEqual([r["letter"] for r in out if "letter" in r], ["A"])
+
+    def test_a_one_handed_alphabet_still_takes_one_hand(self):
+        speller = Speller(Alphabet.load("asl"), hold=0.2)
+        shape = for_letter(speller.alphabet.letters["L"])
+        out = [speller.feed(shape, t / 10) for t in range(6)]
+        self.assertEqual([r["letter"] for r in out if "letter" in r], ["L"])
 
 
 if __name__ == "__main__":

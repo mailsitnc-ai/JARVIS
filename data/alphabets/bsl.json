@@ -1,0 +1,19 @@
+{
+  "name": "BSL",
+  "language": "British Sign Language",
+  "hands": 2,
+  "note": "Two-handed. The five vowels are the backbone of BSL fingerspelling and are fully described here: the flat hand is held up and the other index touches one of its fingertips - thumb A, index E, middle I, ring O, little U. The consonants below are the ones whose shape can be told honestly from hand landmarks alone; the rest of the alphabet is NOT described yet, because most BSL consonants differ in how the hands cross, brush or move against each other, and guessing at them would produce a recogniser that is confidently wrong. They should be added by, or checked with, someone who signs BSL.",
+  "letters": {
+    "A": {"a.index": "up", "b.index": "up", "contact": "thumb"},
+    "E": {"a.index": "up", "b.index": "up", "contact": "index"},
+    "I": {"a.index": "up", "b.index": "up", "contact": "middle"},
+    "O": {"a.index": "up", "b.index": "up", "contact": "ring"},
+    "U": {"a.index": "up", "b.index": "up", "contact": "pinky"},
+    "B": {"a.index": "up", "a.middle": "up", "a.ring": "up", "a.pinky": "up",
+          "b.index": "up", "b.middle": "up", "b.ring": "up", "b.pinky": "up",
+          "a.spread": "together", "b.spread": "together", "contact": ""},
+    "C": {"a.index": "half", "a.middle": "half", "a.ring": "half", "a.pinky": "half",
+          "b.index": "half", "b.middle": "half", "b.ring": "half", "b.pinky": "half",
+          "contact": ""}
+  }
+}

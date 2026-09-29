@@ -153,6 +153,48 @@ def _satisfied(shape: dict, kind: str, want) -> bool:
     return False
 
 
+def _hands(points) -> list:
+    """Accept one hand's landmarks or a list of hands, and give back a list either way."""
+    if not points:
+        return []
+    if isinstance(points[0], dict):
+        return [h.get("points") for h in points if h.get("points")]
+    if isinstance(points[0], (list, tuple)) and points[0] and isinstance(points[0][0], (list, tuple)):
+        return list(points)
+    return [points]
+
+
+def pair_shape(hands) -> dict:
+    """Both hands at once, for the alphabets that need both.
+
+    ASL spells with one hand; BSL and ISL spell with two, and in BSL the whole of a vowel is which
+    finger of the flat hand the other index is touching. So a two-handed shape is each hand's own
+    shape, plus the thing that only exists between them: where they are touching.
+
+    The ACTIVE hand is the one doing the pointing - the one whose index is extended. Which hand that
+    is depends on whether you are left or right handed, so it is worked out rather than assumed.
+    """
+    both = _hands(hands)
+    if len(both) < 2:
+        return {}
+    shapes = [shape_of(h) for h in both]
+    if not all(shapes):
+        return {}
+    # The pointing hand is the one showing the FEWEST fingers. "Whichever hand has its index out"
+    # is not enough: the flat hand of a BSL vowel has all four out, index included, so that test
+    # picks whichever happened to be seen first - and the letter comes out wrong for half of you.
+    out = [sum(1 for f in FINGERS if shape["fingers"][f] == "up") for shape in shapes]
+    active = 0 if out[0] <= out[1] else 1
+    passive = 1 - active
+    tip = both[active][TIPS["index"]]
+    scale = _palm(both[passive])
+    reach = {name: _dist(tip, both[passive][index]) / scale for name, index in TIPS.items()}
+    nearest = min(reach, key=reach.get)
+    return {"a": shapes[active], "b": shapes[passive],
+            "contact": nearest if reach[nearest] < 0.55 else "",
+            "gap": round(min(reach.values()), 2)}
+
+
 class Alphabet:
     """One manual alphabet, as written down in a file."""
 
@@ -180,6 +222,8 @@ class Alphabet:
         """The best letter for this hand shape, and how much of its description was met."""
         if not shape:
             return "", 0.0
+        if self.hands >= 2:
+            return self._read_pair(shape)
         best, score, evidence = "", 0.0, 0
         for letter, described in self.letters.items():
             wants = {k: v for k, v in described.items() if k != "motion"}
@@ -190,6 +234,26 @@ class Alphabet:
             # A tie goes to the letter that was described in more detail and still matched all of
             # it: S says eight things about a fist and N says five, so a hand that satisfies both
             # is far more likely to be the S.
+            if (ratio, met) > (score, evidence):
+                best, score, evidence = letter, ratio, met
+        return best, score
+
+    def _read_pair(self, shape: dict) -> tuple[str, float]:
+        """Two-handed letters: conditions on 'a' (the spelling hand), 'b' (the flat one), and
+        'contact' - which finger of b the a-hand's index has landed on."""
+        best, score, evidence = "", 0.0, 0
+        for letter, described in self.letters.items():
+            wants = {k: v for k, v in described.items() if k != "motion"}
+            if not wants:
+                continue
+            met = 0
+            for kind, want in wants.items():
+                if kind == "contact":
+                    met += int(shape.get("contact") == want)
+                elif kind.startswith(("a.", "b.")):
+                    side, _, feature = kind.partition(".")
+                    met += int(_satisfied(shape.get(side) or {}, feature, want))
+            ratio = met / len(wants)
             if (ratio, met) > (score, evidence):
                 best, score, evidence = letter, ratio, met
         return best, score
@@ -229,9 +293,16 @@ class Speller:
         self.letters, self.words = [], []
         self._candidate, self._last_taken, self._released = "", "", True
 
+    def look(self, points) -> dict:
+        """The shape in front of the camera, read the way this alphabet spells."""
+        if self.alphabet.hands >= 2:
+            return pair_shape(points)
+        both = _hands(points)
+        return shape_of(both[0]) if both else {}
+
     def feed(self, points, now: float) -> dict:
         """One frame. Returns what changed: {} for nothing, else a letter, a word or a lost hand."""
-        shape = shape_of(points)
+        shape = self.look(points)
         letter, score = self.alphabet.read(shape) if shape else ("", 0.0)
 
         if not shape or score < self.confidence:

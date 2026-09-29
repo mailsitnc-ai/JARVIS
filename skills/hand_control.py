@@ -15,8 +15,7 @@ SKILL = {
     "name": "hand_control",
     "description": "Control the mouse with your hand via the webcam (point to move, pinch to click, two "
                    "fingers to scroll), e.g. 'watch my hands', 'enable hand control', 'stop watching my "
-                   "hands'. Also fingerspelling: 'start fingerspelling' reads the manual alphabet from "
-                   "your hand and runs what you spell, so JARVIS can be used without speaking.",
+                   "hands'. Fingerspelling has its own skill (sign_language).",
     "triggers": [
         r"\b(?:hand|gesture)\s+control\b",
         r"\bcontrol\b[^.\n]*\b(?:hand|hands|gesture|gestures)\b",
@@ -25,10 +24,8 @@ SKILL = {
         r"\bstop\b[^.\n]*\b(?:hand|hands|gesture)\b",
         r"^\W*(?:jarvis[,\s]+)?(?:show|hide|open|close|bring up|put away)\s+(?:the\s+|my\s+)?keyboard\b",
         r"^\W*keyboard\s*(?:on|off)?\W*$",
-        r"\b(?:finger\s*spell(?:ing)?|sign\s+language|manual\s+alphabet)\b",
-        r"\b(?:read|use|start|stop|turn\s+o(?:n|ff))\b[^.\n]*\bsigns?\b",
     ],
-    "version": 4,
+    "version": 5,
     "origin": "builtin",
 }
 
@@ -39,9 +36,6 @@ def _actions(context):
 
 _KEYBOARD = re.compile(r"\bkeyboard\b", re.IGNORECASE)
 _HIDE = re.compile(r"\b(?:hide|close|put\s+away|off|dismiss)\b", re.IGNORECASE)
-_SPELL = re.compile(r"\b(?:finger\s*spell(?:ing)?|sign\s+language|manual\s+alphabet|signs?)\b",
-                    re.IGNORECASE)
-_OFF = re.compile(r"\b(?:stop|off|end|quit|disable|turn\s+off)\b", re.IGNORECASE)
 
 
 def run(request, context):
@@ -52,22 +46,6 @@ def run(request, context):
             return f"Would {'show' if on else 'hide'} the point-to-type keyboard."
         from core import gestures
         return gestures.command("keyboard " + ("on" if on else "off"))
-    if _SPELL.search(request):
-        on = not _OFF.search(request)
-        if context.get("dry_run"):
-            return f"Would {'start' if on else 'stop'} reading fingerspelling from your hand."
-        from core import gestures
-        answer = gestures.command("sign " + ("on" if on else "off"))
-        if on and "still starting" in answer:
-            # nothing watching yet: start hand control first, then turn spelling on
-            actions.start_gesture_control(context.get("run") or (lambda cmd: None),
-                                          context.get("emit"))
-            for _ in range(40):
-                answer = gestures.command("sign on")
-                if "still starting" not in answer:
-                    break
-                time.sleep(0.25)
-        return answer
     stop = re.search(r"\b(?:stop|turn\s+off|disable|end|quit|off)\b", request, re.IGNORECASE)
     if stop:
         return "Would stop hand control." if context.get("dry_run") else actions.stop_gesture_control()

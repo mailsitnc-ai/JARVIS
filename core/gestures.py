@@ -32,6 +32,7 @@ import collections
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -856,10 +857,17 @@ class GestureController:
             return ("Keyboard's up on screen - point at a letter and rest on it." if on
                 else "Keyboard away.")
         if "sign" in text or "spell" in text:
-            return self.set_signing("off" not in text and "stop" not in text)
+            from core import signs
+
+            wanted = ""
+            for name in signs.Alphabet.available():
+                if re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE):
+                    wanted = name
+                    break
+            return self.set_signing("off" not in text and "stop" not in text, wanted)
         return f"I don't know the hand-control command {text!r}."
 
-    def set_signing(self, on: bool, alphabet: str = "") -> str:
+    def set_signing(self, on: bool, alphabet: str = "") -> str:      # noqa: D401
         """Fingerspelling on or off. While it is on the pointer is left alone - you are spelling,
         not pointing, and a hand making letters would otherwise send the cursor across the screen."""
         from core import signs
@@ -881,9 +889,7 @@ class GestureController:
         self.speller = signs.Speller(book)
         self.signing = True
         self._away_since = 0.0
-        return (f"Fingerspelling in {book.name}. Hold each letter still for a moment, drop your hand "
-                f"between letters, and rest it out of shot when the sentence is finished - I will "
-                f"take it from there. Say or type 'sign off' to go back to pointing.")
+        return f"Fingerspelling in {book.name}. " + SIGNING_ON.split(". ", 1)[1]
 
     # ---- fingerspelling -------------------------------------------------------------------------
 
@@ -1146,7 +1152,7 @@ class GestureController:
             for act in both.update([h["points"] for h in seen], now):
                 self._perform(act, frame)
             if self.signing:
-                self._spell(pts, now)
+                self._spell([h["points"] for h in seen] or None, now)
                 if gui:
                     self._draw_spelling(frame, cv2, pts)
                     self._draw_landmarks(frame, cv2, hand, pts)
@@ -1373,14 +1379,42 @@ class _ProcessController:
             self.proc.stdin.write(text.strip() + "\n")
             self.proc.stdin.flush()
         except (OSError, ValueError):
-            return "I couldn't reach the hand-control window."
-        on = "off" not in text
+            return "I couldn't reach the camera window."
+        on = "off" not in text and "stop" not in text
+        if "sign" in text or "spell" in text:
+            return (SIGNING_ON if on else "Fingerspelling off.")
         return ("Keyboard's up on screen - point at a letter and rest on it." if on
                 else "Keyboard away.")
 
     def stop(self):
         if self.running():
             self.proc.terminate()
+
+
+SIGNING_ON = ("Fingerspelling on. Hold each letter still for a moment, drop your hand between "
+              "letters, and rest it out of shot when you have finished the sentence - I will take "
+              "it from there. Say 'stop signing' when you are done.")
+
+
+def start_signing(runner, emit=None, camera_index=0, alphabet: str = "") -> str:
+    """Fingerspelling on its own: the camera watches for letters and the pointer is left alone.
+
+    Its own command rather than a corner of hand control, because it is its own thing - somebody
+    spelling to their computer is not somebody who also wants their cursor to follow their hand."""
+    global _ACTIVE
+    started = ""
+    with _LOCK:
+        running = _ACTIVE is not None and _ACTIVE.running()
+    if not running:
+        started = start(runner, emit, camera_index)
+        if "Couldn't start" in started:
+            return started.replace("hand control", "the camera")
+    for _ in range(40):                       # the camera loop takes a moment to be ready
+        answer = command("sign on " + alphabet if alphabet else "sign on")
+        if "still starting" not in answer:
+            return answer
+        time.sleep(0.25)
+    return "The camera didn't come up in time - try again in a moment."
 
 
 def start(runner, emit=None, camera_index=0) -> str:
