@@ -72,13 +72,17 @@ function read(payload) {
   for (const entry of payload.entry || []) {
     for (const change of entry.changes || []) {
       for (const message of (change.value || {}).messages || []) {
-        let body = '';
+        let body = '', voice = '';
         if (message.type === 'text') body = ((message.text || {}).body || '').trim();
         else if (message.type === 'interactive' || message.type === 'button') {
           const inner = message[message.type] || {};
           body = String(inner.text || (inner.button_reply || {}).title || (inner.list_reply || {}).title || '').trim();
         }
-        if (body) out.push({id: message.id, from: digits(message.from), text: body});
+        else if (message.type === 'audio' || message.type === 'voice') {
+          /* A voice note: the words come later, from `hear`. Meta sends an id, not the sound. */
+          voice = String(((message.audio || message.voice) || {}).id || '');
+        }
+        if (body || voice) out.push({id: message.id, from: digits(message.from), text: body, voice});
       }
     }
   }
@@ -90,6 +94,16 @@ async function handle(message, env) {
   if (allowed.length && !allowed.includes(message.from)) return;
   if (await env.JARVIS.get('seen:' + message.id)) return;         /* a re-delivery, not a new order */
   await env.JARVIS.put('seen:' + message.id, '1', {expirationTtl: 3600});
+
+  let heard = '';
+  if (!message.text && message.voice) {
+    heard = await hear(message.voice, env);
+    if (!heard) {
+      await say("I couldn't make out that voice note, sir - say it again, or type it.", message.from, env);
+      return;
+    }
+    message.text = heard;
+  }
 
   const history = JSON.parse((await env.JARVIS.get('history:' + message.from)) || '[]');
   let answer = await think(message.text, history, env);
@@ -104,7 +118,9 @@ async function handle(message, env) {
   history.push({role: 'user', content: message.text}, {role: 'assistant', content: answer});
   await env.JARVIS.put('history:' + message.from, JSON.stringify(history.slice(-TURNS)),
                        {expirationTtl: 86400});
-  await say(answer, message.from, env);
+  /* Say back what was heard, once, above the answer. A misheard word otherwise makes the reply
+     baffling rather than wrong, and you cannot tell which from the answer alone. */
+  await say(heard ? '\u201c' + heard + '\u201d\n\n' + answer : answer, message.from, env);
 }
 
 async function think(request, history, env) {
@@ -120,6 +136,30 @@ async function think(request, history, env) {
   const body = await res.json();
   return ((body.choices || [{}])[0].message || {}).content?.trim()
          || "I've nothing useful to say to that, sir.";
+}
+
+/* A voice note, turned into words. Meta hands over an id; the sound itself has to be fetched with
+   the same token, and Groq's Whisper turns it into text. Nothing is stored: the audio exists for the
+   length of this request and the transcription goes the same way as a typed message would. */
+async function hear(mediaId, env) {
+  try {
+    const found = await fetch(GRAPH + '/' + mediaId, {
+      headers: {authorization: 'Bearer ' + env.WA_TOKEN}});
+    const where = (await found.json().catch(() => ({}))).url;
+    if (!where) return '';
+    const sound = await fetch(where, {headers: {authorization: 'Bearer ' + env.WA_TOKEN}});
+    if (!sound.ok) return '';
+    const form = new FormData();
+    form.append('file', await sound.blob(), 'note.ogg');
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('response_format', 'text');
+    const words = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST', headers: {authorization: 'Bearer ' + env.GROQ_KEY}, body: form});
+    if (!words.ok) return '';
+    return (await words.text()).trim().slice(0, 1500);
+  } catch (e) {
+    return '';
+  }
 }
 
 async function say(body, to, env) {
