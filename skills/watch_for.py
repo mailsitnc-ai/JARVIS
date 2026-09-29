@@ -42,6 +42,11 @@ def plan(request: str) -> tuple[str, str, str]:
         return "page", url.group(0), f"{url.group(0)} changing"
 
     path = paths.find(text)
+    if path and _DOWNLOAD.search(text) and "download" in path.lower():
+        # "the download" means whatever is arriving, not whatever arrived last. The reference
+        # resolver helpfully rewrites "the download" into the last file it saw, which is usually
+        # one that finished hours ago - and a watch on a finished file fires at once and lies.
+        return "file", "~/Downloads", "the download finishing"
     if path:
         return "file", path, f"{path.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]} finishing"
 

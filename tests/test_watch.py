@@ -115,6 +115,18 @@ class AskingTests(unittest.TestCase):
                 got_kind, got_what, _ = self.skill.plan(said)
                 self.assertEqual((got_kind, got_what), (kind, what))
 
+    def test_the_download_means_what_is_arriving_not_what_arrived(self):
+        """The reference resolver rewrites "the download" into the last file it saw - usually one
+        that finished hours ago, and a watch on a finished file fires at once and lies."""
+        kind, what, said = self.skill.plan(
+            "tell me when the download /Users/me/Downloads/old-screenshot.png is done")
+        self.assertEqual((kind, what), ("file", "~/Downloads"))
+        self.assertIn("the download", said)
+
+    def test_a_named_file_outside_downloads_is_still_taken_at_its_word(self):
+        kind, what, _ = self.skill.plan("tell me when /Users/me/big.zip is finished")
+        self.assertEqual((kind, what), ("file", "/Users/me/big.zip"))
+
     def test_something_it_cannot_watch_says_what_it_can(self):
         kind, _, why = self.skill.plan("tell me when it rains")
         self.assertEqual(kind, "")
