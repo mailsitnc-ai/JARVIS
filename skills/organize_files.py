@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from core.actions import ActionBroker
+from core import paths
 
 SKILL = {
     "name": "organize_files",
@@ -26,7 +27,7 @@ def _target(request):
     for name in _FOLDERS:
         if name in low:
             return Path.home() / name.capitalize()
-    m = re.search(r"\b(?:in|inside|the folder)\s+([A-Za-z]:[\\/][^\"']+|~[\\/][^\"']+)", request)
+    m = re.search(rf"\b(?:in|inside|the folder)\s+({paths.ABSOLUTE})", request)
     if m:
         return Path(m.group(1).strip()).expanduser()
     return Path.home() / "Downloads"      # sensible default

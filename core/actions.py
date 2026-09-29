@@ -361,7 +361,12 @@ class ActionBroker:
         name = strip_browser_suffix(name)  # "google docs on my chrome" -> "google docs"
         resolved = self._resolve_app(name)
         if not resolved:
-            if not self.dry_run and _osl().mac_app_exists(name):  # macOS app by display name (Safari, Notes...)
+            # Asked in a dry run too. It only reads the filesystem - nothing is launched, the gate
+            # below still returns "Would open ..." - and skipping it made every preview on a Mac
+            # lie: "open safari" answered "Would open https://safari.com in your browser", which is
+            # not what the real run does. Verification that checks a different thing from the one
+            # that will happen is worse than no verification.
+            if _osl().mac_app_exists(name):  # macOS app by display name (Safari, Notes...)
                 label = name.strip().title()
                 req = ActionRequest("open", f"Open {label}", details=name)
 

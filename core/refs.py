@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import re
 
+from core import paths
+
 # Which focus slot each reference word points at.
 _SLOT_WORDS = {
     "image": ("screenshot", "screen shot", "photo", "picture", "pic", "selfie", "image", "snapshot"),
@@ -66,7 +68,7 @@ _IMPERATIVE = re.compile(r"^\s*(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+|w
 # "what's in it", "what is on the screenshot", "whats inside that"
 _WHATS_IN = re.compile(r"\bwhat(?:'?s| is| are)\s+(?:in|on|inside)\s+", re.IGNORECASE)
 # An explicit absolute path is already a concrete target - don't touch references around it.
-_ABS_PATH = re.compile(r"[A-Za-z]:[\\/]\S")
+_ABS_PATH = re.compile(paths.ABSOLUTE)
 
 # --- literal message body protection -------------------------------------------------------------
 # In a send/compose command the body is literal content the user is dictating ("...saying this is a

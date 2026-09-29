@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from core.actions import ActionBroker
+from core import paths
 
 SKILL = {
     "name": "record_video",
@@ -36,9 +37,9 @@ def _duration(request):
 
 def _destination(request):
     """A file path if the user named one ("...to C:\\...\\clip.mp4" or "...on my desktop"), else None."""
-    path = re.search(r"[A-Za-z]:[\\/][^\"'<>|?*\n]+?\.(?:mp4|avi|mov|mkv)", request, re.IGNORECASE)
+    path = paths.find(request, "mp4|avi|mov|mkv")
     if path:
-        return Path(path.group(0).strip())
+        return paths.expand(path)
     for word, folder in _FOLDERS.items():
         if re.search(rf"\b(?:on|onto|to|in|into)\s+(?:my\s+|the\s+)?{word}\b", request, re.IGNORECASE):
             return Path.home() / folder / f"JARVIS-vid-{time.strftime('%Y%m%d-%H%M%S')}.mp4"

@@ -1,6 +1,8 @@
 # Evolved by JARVIS on 2026-09-15 13:33 for: create a folder on the desktop called WOW
 import os
 import re
+
+from core import paths
 import pathlib
 
 SKILL = {'name': 'create_folder', 'description': 'Create a new folder at a specified location on the Windows filesystem.', 'triggers': [r"\b(?:create|make|new|add)\b[^.\n]{0,25}\b(?:folder|directory)\b"], 'version': 2, 'origin': 'evolved'}
@@ -53,7 +55,7 @@ def run(request: str, context: dict) -> str:
 
     # If no special location, try to find an explicit Windows path in the request
     if not base_path:
-        path_match = re.search(r"([A-Za-z]:[\\/][\w\\/. ]+)", request)
+        path_match = re.search(rf"({paths.ABSOLUTE})", request)
         if path_match:
             base_path = pathlib.Path(path_match.group(1)).expanduser()
 

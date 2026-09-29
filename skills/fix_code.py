@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from core.actions import ActionBroker
+from core import paths
 
 SKILL = {
     "name": "fix_code",
@@ -51,10 +52,10 @@ def _search_folders():
 
 def _resolve_target(request, context):
     """Find the code file the request is about: explicit path, bare filename, or the conversation focus."""
-    # 1. An explicit absolute path.
-    m = re.search(rf"[A-Za-z]:[\\/][^\"'<>|?*\n]+?\.(?:{_EXT_RE})\b", request, re.IGNORECASE)
-    if m:
-        p = Path(m.group(0)).expanduser()
+    # 1. An explicit absolute path - drive letter, tilde or slash (see core/paths.py).
+    found = paths.find(request, _EXT_RE)
+    if found:
+        p = paths.expand(found)
         if p.exists():
             return p
     actions = context.get("actions")
@@ -82,7 +83,8 @@ def _resolve_target(request, context):
 
 
 def _names_a_file(request):
-    return bool(re.search(rf"[A-Za-z]:[\\/].+\.(?:{_EXT_RE})\b|\b[\w\-]+\.(?:{_EXT_RE})\b", request, re.IGNORECASE))
+    return bool(paths.find(request, _EXT_RE)
+                or re.search(rf"\b[\w\-]+\.(?:{_EXT_RE})\b", request, re.IGNORECASE))
 
 
 def run(request, context):

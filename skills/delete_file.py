@@ -1,6 +1,8 @@
 # Evolved by JARVIS on 2026-09-15 13:31 for: delete C:\Users\Pradeep\Desktop\timer.py
 import os
 import re
+
+from core import paths
 from pathlib import Path
 
 SKILL = {'name': 'delete_file', 'description': 'Delete a specified file from the filesystem.', 'triggers': [r"\b(?:delete|remove|trash|erase)\b[^.\n]{0,30}\b(?:file|folder|\.[A-Za-z0-9]{1,5}\b)"], 'version': 2, 'origin': 'evolved'}
@@ -8,12 +10,12 @@ SKILL = {'name': 'delete_file', 'description': 'Delete a specified file from the
 
 def run(request: str, context: dict) -> str:
     # Try to extract a Windows‑style path after the word "delete"
-    match = re.search(r"\bdelete\s+([A-Za-z]:[\\/][^\s]+)", request, re.IGNORECASE)
+    match = re.search(rf"\bdelete\s+({paths.ABSOLUTE})", request, re.IGNORECASE)
     if not match:
         # Fallback: take the last token that looks like a path
         tokens = request.split()
         possible = tokens[-1] if tokens else ""
-        if re.match(r"[A-Za-z]:[\\/]", possible):
+        if paths.is_absolute(possible):
             path_str = possible
         else:
             return "I couldn't find a file path to delete. Please specify the full path."

@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from core.actions import ActionBroker, has_local_file_ext, strip_browser_suffix
+from core import paths
 
 SKILL = {
     "name": "open_app",
@@ -46,7 +47,7 @@ def _resolve_file(target, context):
 
 def run(request, context):
     # An explicit absolute path anywhere in the request wins: "open the video in this file path: C:\...\x.mp4".
-    explicit = re.search(r"[A-Za-z]:[\\/][^\"'<>|?*\n]+?\.[A-Za-z0-9]{1,5}", request)
+    explicit = re.search(paths.of_type(r"[A-Za-z0-9]{1,5}"), request)
     if explicit:
         target = Path(explicit.group(0).strip().strip("\"'")).expanduser()
         if target.exists():
@@ -64,7 +65,7 @@ def run(request, context):
 
     # A filename or path -> open the FILE, never turn it into a website ("open frenchjokes.py").
     # (A bare forward-slash isn't enough - that could be a URL path like example.com/page.)
-    looks_like_file = (has_local_file_ext(target) or "\\" in target or re.match(r"^[A-Za-z]:", target)
+    looks_like_file = (has_local_file_ext(target) or "\\" in target or paths.is_absolute(target)
                        or Path(target).expanduser().exists())
     if looks_like_file:
         resolved = _resolve_file(target, context)

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from core.pyverify import GUI as _GUI
+from core import paths
 from core.pyverify import SYSTEM as _SYSTEM
 from core.pyverify import install_missing as _install_missing
 from core.pyverify import smoke_run as _smoke_run
@@ -75,14 +76,14 @@ def _target_path(request):
             name = title if re.search(r"\.\w{1,5}$", title) else f"{title}.txt"
 
     folder = Path.home() / "Desktop"
-    fm = re.search(r"\b(?:to|in|on|into|under)\s+(?:my\s+|the\s+)?([A-Za-z]:[\\/][^\"']*|~[\\/][^\"']*|[\w .\-\\/]+)",
+    fm = re.search(rf"\b(?:to|in|on|into|under)\s+(?:my\s+|the\s+)?({paths.ABSOLUTE}|[\w .\-\\/]+)",
                    request, re.IGNORECASE)
     if fm:
         raw = fm.group(1).strip().rstrip(".")
         low = raw.lower()
         if low in _FOLDERS:
             folder = Path.home() / _FOLDERS[low]
-        elif re.match(r"^[A-Za-z]:[\\/]|^~[\\/]", raw) or ("/" in raw or "\\" in raw):
+        elif paths.is_absolute(raw) or ("/" in raw or "\\" in raw):
             p = Path(raw).expanduser()
             if p.suffix:  # a full file path was given
                 return p, p.name

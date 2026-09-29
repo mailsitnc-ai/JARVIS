@@ -14,9 +14,16 @@ class PlatformFlagTests(unittest.TestCase):
         self.assertIn(oslayer.PLATFORM_NAME, ("windows", "mac", "linux"))
 
     def test_user_data_dir_exists_and_named(self):
+        """JARVIS_DATA_DIR is the documented way to point the data somewhere else - and it is how
+        these tests keep out of the real one - so under it the folder is called whatever you said."""
+        import os
+
         path = oslayer.user_data_dir()
         self.assertTrue(path.exists())
-        self.assertEqual(path.name, "JARVIS")
+        if os.environ.get("JARVIS_DATA_DIR"):
+            self.assertEqual(path, Path(os.environ["JARVIS_DATA_DIR"]).expanduser())
+        else:
+            self.assertEqual(path.name, "JARVIS")
 
 
 class SpeakCommandTests(unittest.TestCase):
