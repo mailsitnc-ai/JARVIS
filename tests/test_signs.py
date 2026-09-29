@@ -288,6 +288,80 @@ class HandControlTests(unittest.TestCase):
         self.assertEqual(self.ran, [])
 
 
+class MovingLetterTests(unittest.TestCase):
+    """J and Z are the same shapes as I and D with a movement drawn in the air."""
+
+    def setUp(self):
+        self.asl = Alphabet.load("asl")
+        self.speller = Speller(self.asl, hold=0.25)
+        self.clock = 0.0
+
+    def setUpClock(self):
+        self.clock = 0.0
+
+    def drag(self, letter, path, step=0.06, settle=8):
+        """Hold a letter's shape while the hand travels, then stop - the way anybody draws a letter.
+
+        The pause matters: a J is an I all the way through the drawing of it, so the letter is only
+        taken once the hand has stopped moving."""
+        base = for_letter(self.asl.letters[letter])
+        out = []
+        for dx, dy in list(path) + [path[-1] if path else (0.0, 0.0)] * settle:
+            moved = [(x + dx, y + dy) for x, y in base]
+            out.append(self.speller.feed(moved, self.clock))
+            self.clock += step
+        return out
+
+    def still(self, letter, frames=8):
+        return self.drag(letter, [(0.0, 0.0)] * frames, settle=0)
+
+    def test_held_still_the_shapes_are_i_and_d(self):
+        self.assertEqual([r["letter"] for r in self.still("I") if "letter" in r], ["I"])
+        self.speller.clear()
+        self.assertEqual([r["letter"] for r in self.still("D") if "letter" in r], ["D"])
+
+    def test_a_hook_drawn_with_the_pinky_is_a_j(self):
+        down = [(0.0, n * 0.05) for n in range(8)]          # straight down
+        away = [(-n * 0.05, 0.35) for n in range(1, 7)]     # then off to the side: the tail
+        got = [r["letter"] for r in self.drag("I", down + away) if "letter" in r]
+        self.assertEqual(got, ["J"])
+
+    def test_a_zigzag_drawn_with_the_index_is_a_z(self):
+        across = []
+        for leg, direction in enumerate((1, -1, 1)):
+            for n in range(6):
+                across.append((direction * n * 0.06 + leg * 0.0, leg * 0.12))
+        got = [r["letter"] for r in self.drag("D", across) if "letter" in r]
+        self.assertEqual(got, ["Z"])
+
+    def test_a_small_wobble_is_not_a_movement(self):
+        wobble = [(0.004 * (1 if n % 2 else -1), 0.0) for n in range(10)]
+        got = [r["letter"] for r in self.drag("I", wobble) if "letter" in r]
+        self.assertEqual(got, ["I"])
+
+    def test_the_path_is_forgotten_after_a_letter(self):
+        """Otherwise the J you just drew turns the next letter into another J."""
+        self.drag("I", [(0.0, n * 0.05) for n in range(8)] + [(-n * 0.05, 0.35) for n in range(1, 7)])
+        self.assertEqual(self.speller.letters, ["J"])
+        # hold the same shape again, without drawing: it must be an I, not a second J
+        self.assertEqual([r["letter"] for r in self.still("I") if "letter" in r], ["I"])
+        self.assertEqual(self.speller.spelled(), "JI")
+
+    def test_the_hand_leaving_forgets_the_path(self):
+        self.drag("I", [(0.0, n * 0.05) for n in range(6)])
+        self.speller.feed(None, self.clock + 9.0)
+        self.assertEqual(self.speller.trail.path, [])
+
+    def test_a_movement_measured_in_palm_widths(self):
+        """The same J drawn by a small hand far from the camera."""
+        from core.signs import Trail
+
+        trail = Trail()
+        for n in range(10):
+            trail.add((0.5, 0.5 + n * 0.02), 0.05, n * 0.05)
+        self.assertGreater(trail.travelled(), Trail.MOVED)
+
+
 class TwoHandedTests(unittest.TestCase):
     """BSL: the flat hand is half the letter, and which finger you touch is the other half."""
 

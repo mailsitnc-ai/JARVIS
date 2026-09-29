@@ -262,6 +262,77 @@ class Alphabet:
         return str((self.letters.get(letter) or {}).get("motion") or "")
 
 
+class Trail:
+    """Where a fingertip has been, lately.
+
+    J and Z are not shapes - they are the same shape as I and D with a movement drawn in the air, so
+    they cannot be read from a single frame however good it is. This keeps a second of the tip's path,
+    in palm widths from the wrist, so it means the same whatever size your hand is or where you hold
+    it.
+    """
+
+    WINDOW = 1.3        # seconds of path kept
+    MOVED = 0.9         # palm widths travelled before it is a movement rather than a wobble
+    TURN = 0.35         # how far it must go the other way to count as a change of direction
+
+    def __init__(self):
+        self.path: list[tuple[float, float, float]] = []       # (t, x, y)
+
+    def clear(self) -> None:
+        self.path = []
+
+    def add(self, point, scale: float, now: float) -> None:
+        """Where the tip is in the frame, measured in palm widths.
+
+        In the frame, not relative to the wrist: a J is drawn by moving the whole hand, so measuring
+        the tip against its own wrist subtracts exactly the movement we are looking for. The palm is
+        the ruler, so the same gesture reads the same close to the camera and far from it."""
+        if not point or scale <= 0:
+            return
+        self.path.append((now, point[0] / scale, point[1] / scale))
+        self.path = [p for p in self.path if now - p[0] <= self.WINDOW]
+
+    def _legs(self, index: int) -> list[float]:
+        """The run of movement along one axis, split wherever it turns back on itself."""
+        if len(self.path) < 4:
+            return []
+        legs, run, last = [], 0.0, None
+        for before, after in zip(self.path, self.path[1:]):
+            step = after[index] - before[index]
+            if last is not None and step * last < 0 and abs(run) > self.TURN:
+                legs.append(run)
+                run = 0.0
+            run += step
+            if abs(step) > 1e-4:
+                last = step
+        if abs(run) > self.TURN:
+            legs.append(run)
+        return legs
+
+    def travelled(self) -> float:
+        return sum(math.dist(a[1:], b[1:]) for a, b in zip(self.path, self.path[1:]))
+
+    def settled(self, now: float, quiet: float = 0.28) -> bool:
+        """Has the hand stopped? A letter must not be taken mid-stroke: the shape of a J is an I all
+        the way through the drawing of it, so committing the moment the shape holds still gives you
+        an I and throws the movement away."""
+        lately = [p for p in self.path if now - p[0] <= quiet]
+        if len(lately) < 2:
+            return True
+        return sum(math.dist(a[1:], b[1:]) for a, b in zip(lately, lately[1:])) < 0.25
+
+    def shape(self) -> str:
+        """'zigzag' for a Z, 'hook' for a J, '' for a hand that is simply being held still."""
+        if self.travelled() < self.MOVED:
+            return ""
+        across, down = self._legs(1), self._legs(2)
+        if len(across) >= 3:
+            return "zigzag"                    # over, back, over: the three strokes of a Z
+        if len(down) >= 1 and down[0] > self.TURN and len(across) >= 1:
+            return "hook"                      # down, then away: the tail of a J
+        return ""
+
+
 class Speller:
     """Landmarks in, words out.
 
@@ -282,6 +353,7 @@ class Speller:
         self._last_taken = ""
         self._released = True
         self._quiet_since = 0.0
+        self.trail = Trail()
 
     def spelled(self) -> str:
         return "".join(self.letters)
@@ -292,6 +364,39 @@ class Speller:
     def clear(self) -> None:
         self.letters, self.words = [], []
         self._candidate, self._last_taken, self._released = "", "", True
+        self.trail.clear()
+
+    def moving(self, points, now: float) -> str:
+        """What the hand has been drawing in the air, if anything."""
+        both = _hands(points)
+        if not both:
+            self.trail.clear()
+            return ""
+        hand = both[0]
+        if len(hand) < 21:
+            return ""
+        shape = shape_of(hand)
+        # follow whichever finger is doing the drawing: the pinky for J, the index for Z
+        which = "pinky" if shape and shape["fingers"]["pinky"] == "up" else "index"
+        self.trail.add(hand[TIPS[which]], _palm(hand), now)
+        return self.trail.shape()
+
+    def instead(self, letter: str, shape: dict, motion: str) -> str:
+        """The moving letter that shares this shape, if the hand was moving that way.
+
+        Data rather than a special case: any alphabet can say a letter is a movement, and the letter
+        it is drawn from is simply the one whose description it also matches."""
+        if not motion:
+            return letter
+        for name, described in self.alphabet.letters.items():
+            if self.alphabet.needs_motion(name) != motion:
+                continue
+            wants = {k: v for k, v in described.items() if k != "motion"}
+            if wants and self.alphabet.read({**shape}) and all(
+                    _satisfied(shape, kind, want) for kind, want in wants.items()
+                    if not kind.startswith(("a.", "b.")) and kind != "contact"):
+                return name
+        return letter
 
     def look(self, points) -> dict:
         """The shape in front of the camera, read the way this alphabet spells."""
@@ -302,6 +407,7 @@ class Speller:
 
     def feed(self, points, now: float) -> dict:
         """One frame. Returns what changed: {} for nothing, else a letter, a word or a lost hand."""
+        motion = self.moving(points, now)
         shape = self.look(points)
         letter, score = self.alphabet.read(shape) if shape else ("", 0.0)
 
@@ -325,7 +431,11 @@ class Speller:
             return {"holding": letter, "for": round(now - self._since, 2)}
         if letter == self._last_taken and not self._released:
             return {}
+        if not self.trail.settled(now):
+            return {"holding": letter, "for": round(now - self._since, 2), "drawing": True}
+        letter = self.instead(letter, shape, motion)
         self.letters.append(letter)
+        self.trail.clear()
         self._last_taken, self._released = letter, False
         self._candidate, self._since = "", now
         return {"letter": letter, "spelled": self.spelled()}

@@ -1,4 +1,5 @@
 import os
+import sys
 import unittest
 from unittest import mock
 
@@ -9,6 +10,8 @@ from core.permissions import PermissionRegistry
 from core.skill_loader import SkillRegistry
 from memory.store import MemoryStore
 from tests.helpers import FakeLLM, IsolatedCase
+
+_WINDOWS = sys.platform.startswith("win")
 
 PING_SKILL = ('SKILL = {"name": "ping_site", "description": "d", "triggers": ["\\\\bping\\\\b"], "origin": "evolved"}\n\n'
               'def run(request, context):\n    return context["actions"].open_url("https://example.com")\n')
@@ -60,6 +63,7 @@ class PermissionTests(IsolatedCase):
 
 
 class ActionBrokerDryTests(IsolatedCase):
+    @unittest.skipUnless(_WINDOWS, "Windows only: os.startfile and the Windows console")
     def test_dry_run_simulates_and_never_touches_the_system(self):
         broker = ActionBroker(dry_run=True)
         with mock.patch("core.actions.webbrowser.open") as browser, \
@@ -174,6 +178,7 @@ class ActionBrokerLiveTests(IsolatedCase):
         self.assertIn("Running app.py", out)
         self.assertIn("Would run", ActionBroker(dry_run=True).run_python("x.py"))
 
+    @unittest.skipUnless(_WINDOWS, "Windows only: os.startfile and the Windows console")
     def test_run_python_keeps_the_console_open(self):
         # A .py runs through the hold-console wrapper so it doesn't flash and vanish; a .pyw runs silently.
         from core.actions import _HOLD_CONSOLE

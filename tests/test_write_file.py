@@ -1,9 +1,12 @@
 """write_file: the generated code is smoke-run and repaired before it's ever saved."""
+import sys
 import unittest
 
 from core.config import SKILLS_DIR
 from core.skill_loader import SkillRegistry
 from tests.helpers import IsolatedCase
+
+_WINDOWS = sys.platform.startswith("win")
 
 
 def _module():
@@ -109,6 +112,7 @@ class LauncherAndExtensionTests(IsolatedCase):
         out = reg.get("write_file").run(request, {"llm": StubLLM(replies), "actions": actions})
         return out, actions
 
+    @unittest.skipUnless(_WINDOWS, "Windows launchers: .bat and .pyw mean nothing on another platform")
     def test_console_app_gets_a_bat_launcher_and_the_app_is_the_last_write(self):
         out, act = self._run("write a python script that prints hi and save it as hi.py",
                              ["print('hi')\n"])
@@ -117,6 +121,7 @@ class LauncherAndExtensionTests(IsolatedCase):
         self.assertTrue(paths[-1].endswith("hi.py"))                # app written last -> stays "last file"
         self.assertIn("hi.bat", out)
 
+    @unittest.skipUnless(_WINDOWS, "Windows launchers: .bat and .pyw mean nothing on another platform")
     def test_gui_app_is_saved_as_pyw_without_a_launcher(self):
         out, act = self._run("make a tkinter app and save it as app.py",
                              ["import tkinter\nprint('ok')\n"])

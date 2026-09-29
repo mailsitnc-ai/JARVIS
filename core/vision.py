@@ -18,6 +18,8 @@ def available() -> bool:
 
 
 def describe_image(image_path: str, question: str = "Describe what you see in this image, concisely.") -> str | None:
+    if not available():
+        return None            # no vision model is None, whatever the file turns out to be
     path = Path(image_path)
     try:
         raw = path.read_bytes()
