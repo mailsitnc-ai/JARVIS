@@ -18,20 +18,31 @@ def available() -> bool:
 
 
 def describe_image(image_path: str, question: str = "Describe what you see in this image, concisely.") -> str | None:
-    key = keystore.get_key("gemini")
-    if not key:
-        return None
     path = Path(image_path)
     try:
         raw = path.read_bytes()
     except OSError as exc:
         return f"(couldn't read the image: {exc})"
+    kind = "jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else (path.suffix.lstrip(".").lower() or "png")
+    return describe_bytes(raw, question, kind)
+
+
+def describe_bytes(raw: bytes, question: str = "Describe what you see in this image, concisely.",
+                   kind: str = "jpeg") -> str | None:
+    """The same, for a picture that only exists in memory.
+
+    Which is how the screen should be looked at: a frame that was never a file cannot be left behind
+    in your Pictures folder, and cannot be read by anything that isn't this function."""
+    key = keystore.get_key("gemini")
+    if not key:
+        return None
+    if not raw:
+        return "(there was no picture to look at)"
     settings = load_settings()
     cfg = settings.get("llm.gemini", {}) or {}
     base = str(cfg.get("base_url", "https://generativelanguage.googleapis.com/v1beta/openai")).rstrip("/")
     model = str(cfg.get("model", "gemini-2.5-flash"))
-    ext = path.suffix.lstrip(".").lower() or "png"
-    data_uri = f"data:image/{ 'jpeg' if ext in ('jpg', 'jpeg') else ext };base64," + base64.b64encode(raw).decode()
+    data_uri = f"data:image/{kind};base64," + base64.b64encode(raw).decode()
     body = {
         "model": model,
         "messages": [{"role": "user", "content": [

@@ -497,6 +497,35 @@ class ActionBroker:
 
         return self._gated(req, do, f"Would capture the screen to {target}.")
 
+    def glance(self):
+        """One frame of the screen, in memory, for a question about what is on it.
+
+        The same gate as a screenshot ('screen'), and none of the leavings: nothing is written to
+        Pictures, nothing is remembered as "the last screenshot", and the bytes exist only for as
+        long as the answer takes. Taken from beneath JARVIS's own window, so asking "what is this
+        error" does not get you a description of JARVIS.
+
+        Returns (bytes, "") or (None, why not).
+        """
+        req = ActionRequest("screen", "Look at the screen", details="not saved anywhere")
+
+        def do():
+            from core import livestream, webui
+
+            desk = webui.desk()
+            beneath = desk.under() if desk is not None else None
+            return livestream.grab(beneath)
+
+        if self.dry_run:
+            self._gated(req, do, "Would look at the screen.")
+            return None, "Would look at the screen."
+        answer = self._gated(req, do, "Would look at the screen.")
+        if isinstance(answer, (bytes, bytearray)):
+            return bytes(answer), ""
+        if answer is None:
+            return None, "I couldn't get a picture of the screen."
+        return None, str(answer)          # a refusal from the gate, in words
+
     # ---- camera -------------------------------------------------------------------------------
 
     def capture_camera(self, path: str | None = None) -> str:
