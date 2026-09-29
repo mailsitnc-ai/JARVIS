@@ -437,6 +437,13 @@ class Headless:
                            speak=self.say)
         except Exception as exc:
             log.warning("alerts unavailable: %s", exc)
+        try:
+            from core import watch
+
+            watch.start(self.settings, emit=lambda text: _push("event", text=f"\U0001f440 {text}"),
+                        speak=self.say)
+        except Exception as exc:
+            log.warning("watching unavailable: %s", exc)
 
     def say(self, text: str) -> None:
         try:
