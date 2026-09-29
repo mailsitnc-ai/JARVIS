@@ -69,7 +69,19 @@ class Headless:
             log.exception("request failed: %s", text)
             return f"That went wrong, sir: {exc}"
         log.info("asked %r -> %s", text, answer[:200])
+        self.write_down(text, answer)
         return answer
+
+    @staticmethod
+    def write_down(asked: str, answer: str) -> None:
+        """Write it down. Every channel comes through `ask`, so this is the one place that sees
+        everything - the screen, the phone, a voice note, a job the cloud handed over."""
+        try:
+            from core import journal
+
+            journal.note(asked, answer)
+        except Exception:
+            pass                       # a journal that fails must never lose you the answer
 
     def confirm(self, req) -> str:
         """Ask whoever can answer: the phone that sent the request, or the person at the screen.

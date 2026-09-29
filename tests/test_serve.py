@@ -138,6 +138,35 @@ class ControlPortTests(unittest.TestCase):
         self.assertTrue(self.headless.on_command("shortcuts")["ok"])
 
 
+class JournalTests(unittest.TestCase):
+    """Every channel comes through `ask`, so everything should end up written down once."""
+
+    def test_what_was_asked_and_answered_is_kept(self):
+        kept = []
+        from core import journal
+
+        was = journal.note
+        journal.note = lambda asked, answer="", **k: kept.append((asked, answer))
+        self.addCleanup(lambda: setattr(journal, "note", was))
+        headless = serve.Headless(Settings())
+        headless.jarvis = FakeJarvis(reply="Opening Google.")
+        headless.ask("open google")
+        self.assertEqual(kept, [("open google", "Opening Google.")])
+
+    def test_a_journal_that_falls_over_never_costs_you_the_answer(self):
+        from core import journal
+
+        was = journal.note
+
+        def broken(*a, **k):
+            raise OSError("disk full")
+        journal.note = broken
+        self.addCleanup(lambda: setattr(journal, "note", was))
+        headless = serve.Headless(Settings())
+        headless.jarvis = FakeJarvis(reply="Done, sir.")
+        self.assertEqual(headless.ask("do the thing"), "Done, sir.")
+
+
 class OneWindowTests(unittest.TestCase):
     """Summoning must raise the window that is there, never add a second one."""
 
