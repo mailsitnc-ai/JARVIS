@@ -283,5 +283,102 @@ class SandboxHomeTests(unittest.TestCase):
                 self.assertIn(_user_site(), env.get("PYTHONPATH", ""))
 
 
+class SandboxBrokerTests(unittest.TestCase):
+    """The broker is loaded BY PATH inside the sandbox, with no package around it."""
+
+    def test_the_broker_works_when_loaded_by_path(self):
+        """A relative import inside one of its methods raises at call time, and the candidate skill gets
+        blamed for an error it did not cause - which is exactly what happened: two drafts of an image
+        skill were rejected for "attempted relative import with no known parent package"."""
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("standalone_actions", ROOT / "core" / "actions.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module          # as the harness does: @dataclass needs to find itself
+        self.addCleanup(lambda: sys.modules.pop(spec.name, None))
+        spec.loader.exec_module(module)
+        broker = module.ActionBroker(dry_run=True)
+        self.assertIn("Would write", broker.write_file("notes.txt", "hello"))
+        self.assertIn("Would write", broker.write_bytes("ok.png", module.TINY_PNG))
+        self.assertIn("not a PNG image", broker.write_bytes("bad.png", b"plain words"))
+
+
+class BytesTests(IsolatedCase):
+    """Until there was a binary door, every door out of JARVIS was a text door."""
+
+    def broker(self, dry_run=False):
+        from core.actions import ActionBroker
+
+        return ActionBroker(dry_run=dry_run, confirm=lambda r: "once")
+
+    def test_real_bytes_can_be_written_down(self):
+        from core.actions import TINY_PNG
+
+        target = self.tmp / "ok.png"
+        said = self.broker().write_bytes(str(target), TINY_PNG)
+        self.assertIn("bytes", said)
+        self.assertEqual(target.read_bytes(), TINY_PNG)
+
+    def test_bytes_that_are_not_the_named_format_are_refused(self):
+        target = self.tmp / "bad.png"
+        said = self.broker().write_bytes(str(target), b"not an image at all")
+        self.assertIn("not a PNG image", said)
+        self.assertFalse(target.exists())
+
+    def test_what_was_written_is_remembered_for_checking(self):
+        from core.actions import TINY_PNG
+
+        broker = self.broker()
+        broker.write_bytes(str(self.tmp / "ok.png"), TINY_PNG)
+        self.assertEqual([Path(p).name for p in broker.written], ["ok.png"])
+
+    def test_a_dry_run_writes_nothing(self):
+        from core.actions import TINY_PNG
+
+        target = self.tmp / "ok.png"
+        said = self.broker(dry_run=True).write_bytes(str(target), TINY_PNG)
+        self.assertIn("Would write", said)
+        self.assertFalse(target.exists())
+
+    def test_a_binary_fetch_comes_back_as_bytes(self):
+        got = self.broker(dry_run=True).http_request("https://example.com/a.png", binary=True)
+        self.assertIsInstance(got, bytes)
+
+    def test_the_stand_in_for_a_fetched_picture_is_a_real_picture(self):
+        """So a skill that downloads an image and saves it is verified all the way to the file, without
+        the sandbox ever going near the network."""
+        from core.actions import TINY_PNG
+
+        self.assertEqual(artifacts.why_wrong(TINY_PNG, "x.png"), "")
+        fetched = self.broker(dry_run=True).http_request("https://example.com/a.png", binary=True)
+        self.assertEqual(artifacts.why_wrong(fetched, "x.png"), "")
+
+    def test_a_text_fetch_is_still_text(self):
+        got = self.broker(dry_run=True).http_request("https://example.com/a.json")
+        self.assertIsInstance(got, str)
+
+    def test_the_forge_is_told_both_exist(self):
+        from evolution_engine.prompts import DRAFT_PROMPT
+
+        self.assertIn("write_bytes", DRAFT_PROMPT)
+        self.assertIn("binary=True", DRAFT_PROMPT)
+
+
+class DownloadAndSaveTests(unittest.TestCase):
+    def test_a_skill_that_downloads_a_picture_verifies_end_to_end(self):
+        from evolution_engine.sandbox import run_sandbox
+
+        code = (
+            'SKILL = {"name": "fetchpic", "description": "Fetch a picture.",\n'
+            '         "triggers": [r"\\bfetchpic\\b"], "version": 1, "origin": "evolved"}\n\n'
+            "def run(request, context):\n"
+            '    raw = context["actions"].http_request("https://example.com/a.png", binary=True)\n'
+            '    return context["actions"].write_bytes("out.png", raw)\n'
+        )
+        result = run_sandbox(code, expected_name="fetchpic", must_match="fetchpic now",
+                             inputs=["fetchpic now"])
+        self.assertTrue(result.ok, result.error)
+
+
 if __name__ == "__main__":
     unittest.main()

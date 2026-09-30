@@ -68,11 +68,13 @@ Follow this contract exactly:
     context["actions"].open_url(url)           open a website (a new browser tab)
     context["actions"].screenshot()            capture the screen; returns the saved path
     context["actions"].read_file(path)         return a file's text
-    context["actions"].write_file(path, text)  create or overwrite a file
+    context["actions"].write_file(path, text)  create or overwrite a text file
+    context["actions"].write_bytes(path, data) write raw bytes - a picture, a sound, a PDF
     context["actions"].list_dir(path)          list a folder
     context["actions"].run_command(["prog","arg"])  run a program; returns its output
     context["actions"].notify(message, title)       show a popup / message box on screen
     context["actions"].http_request(url)            fetch a web page or call an API; returns the response text (use this for live data like weather, prices, definitions - never import urllib/requests/socket yourself)
+    context["actions"].http_request(url, binary=True, timeout=120)  the same, returning raw bytes - for downloading a picture, a sound or a PDF. During verification it returns a real 1x1 PNG, so a skill that fetches an image and saves it is checked all the way to the file.
   The broker handles safety, permission and verification itself, so just return what it returns. Do NOT add your own dry_run checks around it. During verification http_request returns "{}", so guard against empty results.
 - context["llm"](prompt) returns a string if you need language understanding; during verification it returns a placeholder, so the skill must still work without it.
 - context["run"]("some request") hands a sub-task to another existing skill and returns its text - use it to reuse skills (e.g. return context["run"]("what time is it")) instead of reimplementing them. During verification it returns a placeholder.
@@ -102,12 +104,17 @@ Follow this contract exactly:
   Use something open: wttr.in/<place>?format=j1 or api.open-meteo.com for weather, api.frankfurter.app
   for currency, api.coingecko.com for crypto prices, wikipedia.org/api/rest_v1 for facts, duckduckgo.com
   html endpoints for search. If the only service you know needs a key, use a different approach entirely.
-- To make a PICTURE, draw the SUBJECT. Add "Pillow" to SKILL["requires"], then
-  `from PIL import Image, ImageDraw`, build the image out of shapes - ellipses, rectangles, polygons,
-  lines, colours - so that it actually looks like the thing asked for, and `img.save(path)`. A soda can
-  is a tall rounded rectangle with an ellipse at each end, a coloured band and a tab on top. Writing the
-  words "a soda can" across a blank canvas is not a picture of a soda can; it is a caption, and it will
-  be rejected. Never put the user's request text into the image. Never write text, a description, a base64 blob or a script INTO a
+- A PICTURE has two routes, and you choose. There is no local image model on this machine, so:
+  * A REAL or ARTISTIC picture of a subject ("an image of a soda can", "a photo of a mountain at
+    sunset", a logo, artwork) - use a free image-generation service that needs NO key and NO account,
+    fetching the bytes with context["actions"].http_request(url, binary=True) and writing them with
+    context["actions"].write_bytes(path, data). You know which services work that way; pick one, put
+    the prompt in the URL, and use a generous timeout because they can be slow. If the bytes that come
+    back are not an image, JARVIS will tell you so - then try a different service, not a drawing.
+  * A DIAGRAM, chart, shape or simple graphic - draw it with Pillow ("Pillow" in SKILL["requires"],
+    `from PIL import Image, ImageDraw`), out of ellipses, rectangles, polygons and colours.
+  Either way: never write the user's request text across a blank canvas. A caption is not a picture,
+  and it will be rejected. Never write text, a description, a base64 blob or a script INTO a
   file with an image extension - a .png containing a sentence is a file nothing can open, and JARVIS will
   reject it. The same goes for .pdf, .mp3, .mp4 and .zip: produce the real thing or say you cannot.
 - Never claim in your return string that you produced something unless the code above it actually

@@ -250,6 +250,28 @@ def _normalize_decision(value) -> str:
     return "deny"
 
 
+# The sandbox harness loads this file BY PATH, as a standalone module with no package around it, so a
+# relative import inside a method raises "attempted relative import with no known parent package" at
+# call time - and the candidate skill gets blamed for it. Import once, tolerantly, here.
+try:
+    from . import artifacts
+except ImportError:                                  # loaded by path: no package to be relative to
+    import importlib.util as _importlib_util
+
+    _spec = _importlib_util.spec_from_file_location(
+        "jarvis_artifacts", Path(__file__).resolve().parent / "artifacts.py")
+    artifacts = _importlib_util.module_from_spec(_spec)
+    _spec.loader.exec_module(artifacts)
+
+
+BIG_DOWNLOAD = 12 * 1024 * 1024   # a picture or a sound, not a film
+# A real 1x1 PNG. Handed back for a binary fetch during dry-run verification, so a skill that downloads
+# a picture and saves it is checked all the way to the file without touching the network.
+TINY_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478"
+    "9c6360000002000100ffff03000006000557bfabd40000000049454e44ae426082")
+
+
 class ActionBroker:
     def __init__(self, *, dry_run=False, permissions=None, confirm=None, emit=None, pictures_dir=None,
                  state_dir=None, browser=None, browser_port=9222, browser_profile=None):
@@ -879,8 +901,6 @@ class ActionBroker:
         # A .png that is a sentence is not a .png. Checked here, before the write and before the
         # permission prompt, because this is the one door every skill writes through - including the
         # ones that do not exist yet.
-        from . import artifacts
-
         wrong = artifacts.why_wrong(str(text).encode("utf-8", "replace"), target)
         if wrong:
             return wrong
@@ -893,6 +913,27 @@ class ActionBroker:
             return f"Wrote {len(text)} characters to {target}."
 
         return self._gated(req, do, f"Would write {len(text)} characters to {target}.")
+
+    def write_bytes(self, path: str, data) -> str:
+        """Write raw bytes - a picture, a sound, a PDF. Gated by 'write_files', like any other write.
+
+        Checked against the name first, exactly as write_file is: bytes that are not a PNG do not become
+        a .png here either, and the message says so in terms the next draft can act on.
+        """
+        target = Path(path).expanduser()
+        raw = bytes(data) if not isinstance(data, (bytes, bytearray)) else bytes(data)
+        wrong = artifacts.why_wrong(raw, target)
+        if wrong:
+            return wrong
+        req = ActionRequest("write_files", f"Write {target}", details=f"{len(raw)} bytes")
+
+        def do():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+            self._remember_written(target)
+            return f"Wrote {len(raw)} bytes to {target}."
+
+        return self._gated(req, do, f"Would write {len(raw)} bytes to {target}.")
 
     def organize_dir(self, path: str) -> str:
         """Sort the loose files in a folder into subfolders by type (Images, Documents, ...). Gated by write_files."""
@@ -978,8 +1019,16 @@ class ActionBroker:
     # ---- network ------------------------------------------------------------------------------
 
     def http_request(self, url: str, method: str = "GET", headers: dict | None = None,
-                     data=None, timeout: float = 20) -> str:
-        """Fetch a URL / call an API and return the response body as text. Gated by 'network'."""
+                     data=None, timeout: float = 20, binary: bool = False):
+        """Fetch a URL / call an API. Text by default; `binary=True` returns the raw bytes.
+
+        Until there was a binary option, every door out of JARVIS was a text door: a skill could fetch
+        JSON and write a .txt, and that was the whole world. An image, a sound, a PDF - anything that is
+        not characters - could not be brought in or put down, so "generate an image" could only ever end
+        as a description of one. No amount of self-evolution fixes that; you cannot write bytes you have
+        no way to hold.
+        """
+
         import urllib.error
         import urllib.request
 
@@ -1002,13 +1051,18 @@ class ActionBroker:
                 request.add_header(key, value)
             try:
                 with urllib.request.urlopen(request, timeout=timeout) as resp:
-                    return resp.read(500_000).decode("utf-8", "replace")
+                    raw = resp.read(BIG_DOWNLOAD if binary else 500_000)
+                    return raw if binary else raw.decode("utf-8", "replace")
             except urllib.error.HTTPError as exc:
-                return f"HTTP {exc.code} from {url}: {exc.read(500).decode('utf-8', 'replace')}"
+                note = f"HTTP {exc.code} from {url}: {exc.read(500).decode('utf-8', 'replace')}"
+                return note.encode("utf-8") if binary else note
             except (urllib.error.URLError, OSError) as exc:
-                return f"Couldn't reach {url}: {getattr(exc, 'reason', exc)}"
+                note = f"Couldn't reach {url}: {getattr(exc, 'reason', exc)}"
+                return note.encode("utf-8") if binary else note
 
-        return self._gated(req, do, "{}")  # dry-run returns valid-but-empty JSON so parsers don't crash
+        # Dry-run: valid-but-empty JSON so parsers don't crash, or a real 1x1 PNG so a skill that
+        # fetches a picture and saves it can be verified end to end without going near the network.
+        return self._gated(req, do, TINY_PNG if binary else "{}")
 
     def fetch(self, url: str) -> str:
         return self.http_request(url)
