@@ -17,6 +17,11 @@ Editing a file here changes what a *fresh* install wakes up as. To change this i
 | `USER.md` | Who you are and how you like things done | JARVIS, as it learns them |
 | `MEMORY.md` | Durable facts worth keeping | the heartbeat, every half hour |
 | `HABITS.md` | Operating rules - plan first, confirm before irreversible things | rarely; these are the rails |
+| `BOOTSTRAP.md` | The introduction, on a fresh install only | JARVIS deletes it when you are both done |
+
+`BOOTSTRAP.md` is seeded only when the soul folder is genuinely empty, so an install that already knows
+who it is is never asked again. While it is there it goes first in the prompt, and
+`jarvis soul bootstrap done` removes it.
 
 `HABITS.md` is Ada-SI's `AGENTS.md` under a different name, so it can't be mistaken for the root
 `AGENTS.md` convention that coding agents read.
