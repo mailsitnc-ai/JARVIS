@@ -113,6 +113,24 @@ _FAILURE_OUTPUT = re.compile(
     r"failed to \w|an (?:unexpected )?error occurred|unexpected error", re.IGNORECASE)
 
 
+# A reply claiming something was produced. Only these are checked: "opening x.png" is not a claim that
+# x.png was just made, and an existing file being odd is not this skill's fault.
+# A skill telling the SYSTEM it was handed the wrong job - it says it could not make sense of the
+# request AND shows the shape it wanted. A plain question to the user ("What filename should I save it
+# as?") deliberately does not match: that is a real question and deserves a real answer.
+_COULD_NOT_PARSE = re.compile(
+    r"\b(?:couldn'?t|could\s+not|can'?t|cannot)\s+(?:understand|work\s+out|parse|make\s+sense\s+of|"
+    r"determine|figure\s+out|identify)\b[^\n]{0,120}?"
+    r"(?:\bplease\s+specify\b|\blike:|\be\.g\.|\bfor\s+example\b|\btry\b)", re.IGNORECASE | re.DOTALL)
+
+_MADE_A_FILE = re.compile(r"\b(?:wrote|written|saved|created|generated|exported|rendered|made)\b",
+                          re.IGNORECASE)
+# No spaces in the name: "[\w\-. ]+" swallowed the verb too, and turned "Wrote soda.png" into a hunt
+# for a file called "Wrote soda.png".
+_A_FILENAME = re.compile(r"\b[\w\-.]+\.(?:png|jpe?g|gif|bmp|webp|ico|tiff?|pdf|zip|docx|xlsx|pptx|"
+                         r"mp3|wav|flac|ogg|mp4|mov|m4a|svg)\b", re.IGNORECASE)
+
+
 class Cancelled(Exception):
     """Raised at a checkpoint when the user interrupted the current task (Ctrl+Alt+C)."""
 
@@ -164,6 +182,7 @@ class Jarvis:
                                        git_commit=bool(self.settings.get("self_edit.git_commit", True)))
         from .agenda import AgendaStore
         self.agenda = AgendaStore()    # JARVIS's own to-do list, worked by the daemon's scheduler
+        self._mis_routed = None                # a skill's "that isn't what I'm for", kept as a last resort
         self._lock = threading.Lock()          # serializes the quick decision phase
         self._evolve_lock = threading.Lock()   # one background build at a time
 
@@ -356,13 +375,33 @@ class Jarvis:
         return reply
 
     def _try_skills(self, skills, request: str, route: str):
-        """Run matching skills in order; a skill may decline (return None), then the next tries."""
+        """Run matching skills in order; a skill may decline (return None), then the next tries.
+
+        A skill can also decline without meaning to. "I couldn't understand the source and destination
+        paths - please specify them like: move /path/to/file to /new/location" is not an answer to
+        "generate an image of a soda can and save it to my desktop"; it is move_file saying its trigger
+        caught something that was never a move. Taking that as the answer ended the request there, and
+        evolution - which would have built something that could actually do it - never ran.
+
+        So a reply that says it could not make sense of the request is held back rather than returned.
+        If nothing better turns up, it is still what the user sees; if something does, the something
+        wins. Nothing is lost by looking further.
+        """
+        self._mis_routed = None
+        mis_routed = None
         for skill in skills:
             self._emit("route", f"Using skill '{skill.name}'")
             text = self._execute(skill, request)
             if text is not None:
+                if _COULD_NOT_PARSE.search(text) and mis_routed is None:
+                    self._emit("route", f"'{skill.name}' couldn't make sense of that - looking further.")
+                    mis_routed = (text, skill.name, route)
+                    continue
                 return text, skill.name, route
             self._emit("route", f"'{skill.name}' declined the request.")
+        # Nothing but a mis-route: report nothing, so the caller goes on to build something that can do
+        # it. The message is kept in case that fails too and it turns out to be the best there is.
+        self._mis_routed = mis_routed
         return None
 
     def _interpret(self, request: str, command: str):
@@ -485,6 +524,9 @@ class Jarvis:
             route = "reused" if outcome.reused else "evolved"
             return (text if text is not None else "The new skill declined the request."), outcome.skill.name, route
         self.learning.add_lesson("build_failed", f"Couldn't build '{request}': {outcome.detail}", request)
+        held = getattr(self, "_mis_routed", None)
+        if held is not None:
+            return held      # a skill's own complaint is more use than "I couldn't build that"
         return f"I couldn't build that capability yet. {outcome.detail}".strip(), None, "evolution-failed"
 
     def candidates(self, request: str) -> list[Skill]:
@@ -899,6 +941,49 @@ class Jarvis:
                 pass
         return context
 
+    @staticmethod
+    def _broken_artifact(context: dict, text: str, request: str = "") -> str:
+        """Everything this run put on disk, checked against what its name promises. "" when all is well.
+
+        The files come from the broker's own record rather than out of the reply's wording, so there is
+        nothing to parse and nothing to get wrong: "Wrote soda.png (1 lines) to /Users/shivam/Desktop"
+        names the file and the folder in two places, and a reply is under no obligation to mention the
+        path at all. A skill that writes without the broker is caught by the sentence instead.
+
+        No model is asked whether the picture is any good - only whether the thing on disk is the kind of
+        thing it is called. That one question would have caught soda.png, twice.
+        """
+        from . import artifacts
+
+        broker = context.get("actions")
+        for made in list(getattr(broker, "written", []) or []):
+            wrong = artifacts.check_file(made) or artifacts.wrong_subject(made, request)
+            if wrong:
+                return wrong
+        if not _MADE_A_FILE.search(text):
+            return ""
+        try:
+            from . import paths
+
+            found = paths.find(text)
+        except Exception:
+            return ""
+        # "Wrote soda.png (1 lines) to /Users/shivam/Desktop": the name in one place, the folder in
+        # another, and the path matcher quite reasonably returns the folder. Try the join as well,
+        # using the path it did find rather than a second regex that has to know what a folder looks like.
+        guesses = []
+        named = _A_FILENAME.search(text)
+        if found:
+            guesses.append(found)
+            if named:
+                base = Path(found.rstrip("."))
+                guesses.append(str((base if not base.suffix else base.parent) / named.group(0).strip()))
+        for guess in guesses:
+            wrong = artifacts.check_file(guess) or artifacts.wrong_subject(guess, request)
+            if wrong:
+                return wrong
+        return ""
+
     def _execute(self, skill: Skill, request: str, depth: int = 0, repairs_left: int = 2) -> str | None:
         """Run a skill; if it fails (crashes OR returns a swallowed error), rebuild it and try again.
 
@@ -906,7 +991,8 @@ class Jarvis:
         wrong library usage). We observe the failure, feed it back to the drafter, and re-run - bounded.
         """
         try:
-            result = skill.run(request, self._context(request, depth, skill=skill.name))
+            context = self._context(request, depth, skill=skill.name)
+            result = skill.run(request, context)
         except Blocked as exc:
             return str(exc)  # the user declined (or it's denied) - not a bug, don't repair
         except Exception:
@@ -915,9 +1001,18 @@ class Jarvis:
             if result is None:
                 return None  # the skill deliberately declined this request
             text = str(result)
-            if skill.origin != "evolved" or not _FAILURE_OUTPUT.search(text):
+            wrong = self._broken_artifact(context, text, request)
+            if wrong:
+                # "Wrote soda.png to your Desktop" was true about the writing and false about the file.
+                # A claim that can be checked has to be.
+                self._emit("check", wrong)
+                if skill.origin != "evolved":
+                    return f"{text.rstrip().rstrip('.')} - but {wrong}"
+                error = f"The skill reported success, but {wrong}"
+            elif skill.origin != "evolved" or not _FAILURE_OUTPUT.search(text):
                 return text  # a real result (or a builtin we can't rebuild)
-            error = f"The skill ran but returned an error instead of a result:\n{text[:600]}"
+            else:
+                error = f"The skill ran but returned an error instead of a result:\n{text[:600]}"
 
         last_line = error.strip().splitlines()[-1]
         self.learning.add_lesson("skill_crashed", f"Skill '{skill.name}' failed: {last_line}", request)

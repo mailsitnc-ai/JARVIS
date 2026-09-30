@@ -236,21 +236,58 @@ def python_executable() -> str:
     return str(exe)
 
 
+def _pretend_home(tmpdir: str) -> str:
+    """A home of its own for the candidate, with the folders a skill expects to find in one.
+
+    A skill that saves a picture writes to Path.home()/"Desktop" - and Pillow's img.save() goes straight
+    to the filesystem without passing the action broker, so dry-run does not stop it. Verifying one
+    therefore put real files on the real Desktop: a soda_can.png that was asked for, and an output.png
+    and a sunrise.png that were the test inputs being carried out for real. Code a language model wrote
+    ten seconds ago should not be able to do that while it is still being decided about.
+    """
+    home = Path(tmpdir) / "home"
+    for folder in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies", "Videos"):
+        try:
+            (home / folder).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+    return str(home)
+
+
 def _sandbox_env(tmpdir: str) -> dict:
     # APPDATA/LOCALAPPDATA are kept so pip-installed user-site packages resolve; API keys are not (below).
     keep = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS",
-            "PROCESSOR_ARCHITECTURE", "OS", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH",
-            "APPDATA", "LOCALAPPDATA")
+            "PROCESSOR_ARCHITECTURE", "OS", "USERNAME", "APPDATA", "LOCALAPPDATA")
     env = {k: os.environ[k] for k in keep if k in os.environ}
     root = env.get("SYSTEMROOT", r"C:\Windows")
+    home = _pretend_home(tmpdir)
     env.update({
-        "PATH": f"{root}\\System32;{root};{root}\\System32\\WindowsPowerShell\\v1.0",
+        "PATH": f"{root}\\System32;{root};{root}\\System32\\WindowsPowerShell\\v1.0"
+                if os.name == "nt" else "/usr/bin:/bin:/usr/sbin:/sbin",
         "TEMP": tmpdir,
         "TMP": tmpdir,
+        "HOME": home,               # POSIX: what Path.home() and "~" resolve to
+        "USERPROFILE": home,        # Windows: the same
+        "HOMEDRIVE": os.path.splitdrive(home)[0] or "",
+        "HOMEPATH": os.path.splitdrive(home)[1] or home,
         "PYTHONIOENCODING": "utf-8",
         "PYTHONDONTWRITEBYTECODE": "1",
     })
+    # Moving HOME moves where Python looks for user-installed packages with it, and a skill that declared
+    # Pillow would then be verified without Pillow. Point at the real one explicitly instead.
+    user_site = _user_site()
+    if user_site:
+        env["PYTHONPATH"] = os.pathsep.join([p for p in (user_site, os.environ.get("PYTHONPATH", "")) if p])
     return env
+
+
+def _user_site() -> str:
+    try:
+        import site
+
+        return site.getusersitepackages() if site.ENABLE_USER_SITE else ""
+    except Exception:
+        return ""
 
 
 # --- Windows Job Object: memory cap, and the whole process tree dies when the job closes ---
@@ -337,6 +374,33 @@ def asks_for_credentials(outputs) -> str:
     return ("the skill runs but every answer asks for an API key or an account "
             f"(e.g. {answers[0][:160]!r}). There is no key and none can be obtained, so this skill "
             "cannot ever work. Use a service that needs no key, no account and no sign-up at all.")
+
+
+# The other way a useless skill passes every check: it installs, it runs, and every answer it will ever
+# give is an excuse. "image generation requires additional libraries that are not available in this
+# environment" is not a result - and it was not even true, Pillow installs fine. A skill that has decided
+# in advance that it cannot do its job has not been built.
+#
+# Deliberately NOT matching on "would", because the sandbox runs every skill in dry-run: "Would open
+# Calculator" is the correct output there, not a confession.
+_GIVES_UP = re.compile(
+    r"\bnot\s+(?:available|supported|possible|implemented|installed)\b"
+    r"|\brequires?\s+(?:additional|external|extra)\s+\w+"
+    r"|\b(?:cannot|can'?t|unable\s+to)\s+(?:generate|create|produce|make|draw|render|do)\b"
+    r"|\bno\s+(?:library|libraries|module|support)\b"
+    r"|\bis\s+beyond\s+(?:my|the)\b|\bnot\s+in\s+this\s+environment\b",
+    re.IGNORECASE)
+
+
+def admits_defeat(outputs) -> str:
+    """The complaint to feed back when every answer the skill gave was an excuse, else ""."""
+    answers = [str(o.get("output") or "") for o in (outputs or []) if str(o.get("output") or "").strip()]
+    if not answers or not all(_GIVES_UP.search(a) for a in answers):
+        return ""
+    return ("the skill runs but every answer explains why it cannot do the job "
+            f"(e.g. {answers[0][:160]!r}). Do not build a skill that declines its own purpose. Import "
+            "what you need, declare it in SKILL['requires'], and actually do the work - Pillow, for "
+            "instance, installs and imports fine here.")
 
 
 def run_sandbox(code: str, *, expected_name: str, must_match: str, inputs: list[str],

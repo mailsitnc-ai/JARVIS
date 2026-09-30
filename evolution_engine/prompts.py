@@ -102,6 +102,16 @@ Follow this contract exactly:
   Use something open: wttr.in/<place>?format=j1 or api.open-meteo.com for weather, api.frankfurter.app
   for currency, api.coingecko.com for crypto prices, wikipedia.org/api/rest_v1 for facts, duckduckgo.com
   html endpoints for search. If the only service you know needs a key, use a different approach entirely.
+- To make a PICTURE, draw the SUBJECT. Add "Pillow" to SKILL["requires"], then
+  `from PIL import Image, ImageDraw`, build the image out of shapes - ellipses, rectangles, polygons,
+  lines, colours - so that it actually looks like the thing asked for, and `img.save(path)`. A soda can
+  is a tall rounded rectangle with an ellipse at each end, a coloured band and a tab on top. Writing the
+  words "a soda can" across a blank canvas is not a picture of a soda can; it is a caption, and it will
+  be rejected. Never put the user's request text into the image. Never write text, a description, a base64 blob or a script INTO a
+  file with an image extension - a .png containing a sentence is a file nothing can open, and JARVIS will
+  reject it. The same goes for .pdf, .mp3, .mp4 and .zip: produce the real thing or say you cannot.
+- Never claim in your return string that you produced something unless the code above it actually
+  produced it. Report what happened, not what was asked for.
 - Never delete files. Never use eval, exec, ctypes, or input().
 - Handle bad or missing USER input gracefully (return a helpful message). But do NOT hide real bugs -
   let unexpected failures (bad imports, API errors, wrong attributes) raise instead of catching them and

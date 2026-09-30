@@ -253,6 +253,7 @@ def _normalize_decision(value) -> str:
 class ActionBroker:
     def __init__(self, *, dry_run=False, permissions=None, confirm=None, emit=None, pictures_dir=None,
                  state_dir=None, browser=None, browser_port=9222, browser_profile=None):
+        self.written: list[Path] = []   # every file this broker wrote, in order
         self.dry_run = dry_run
         self.permissions = permissions
         self.confirm = confirm           # callable(ActionRequest) -> "once" | "always" | "deny" | bool
@@ -875,6 +876,14 @@ class ActionBroker:
 
     def write_file(self, path: str, text: str) -> str:
         target = Path(path).expanduser()
+        # A .png that is a sentence is not a .png. Checked here, before the write and before the
+        # permission prompt, because this is the one door every skill writes through - including the
+        # ones that do not exist yet.
+        from . import artifacts
+
+        wrong = artifacts.why_wrong(str(text).encode("utf-8", "replace"), target)
+        if wrong:
+            return wrong
         req = ActionRequest("write_files", f"Write {target}", details=f"{len(text)} characters")
 
         def do():
@@ -924,6 +933,7 @@ class ActionBroker:
         return (self.state_dir / "last_written.txt") if self.state_dir else None
 
     def _remember_written(self, path: Path) -> None:
+        self.written.append(path)    # what this run actually put on disk, for checking afterwards
         record = self._last_written_file()
         if record is not None:
             try:

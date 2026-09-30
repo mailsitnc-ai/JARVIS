@@ -26,7 +26,8 @@ from core.actions import Blocked
 from .analyzer import CapabilitySpec, _keywords, analyze, is_meta_request, make_buildable
 from .drafter import draft_skill
 from .prompts import ANSWER_SYSTEM
-from .sandbox import (MODULE_TO_PIP, asks_for_credentials, declared_requires, ensure_entry_point,
+from .sandbox import (MODULE_TO_PIP, admits_defeat, asks_for_credentials, declared_requires,
+                      ensure_entry_point,
                       enforce_skill_meta, missing_module, run_sandbox, static_check, tidy_top_level)
 
 
@@ -293,7 +294,7 @@ class EvolutionEngine:
                 self._log("rejected", skill=spec.name, attempt=attempt, stage="sandbox", detail=result.error[-2000:])
                 continue
 
-            begging = asks_for_credentials(result.outputs)
+            begging = asks_for_credentials(result.outputs) or admits_defeat(result.outputs)
             if begging:
                 feedback = "The skill verified, but " + begging
                 self._emit("reject", "It only asks for an API key - that isn't a working skill.")

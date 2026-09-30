@@ -37,6 +37,14 @@ _FOLDERS = {
     "desktop": "Desktop", "documents": "Documents", "downloads": "Downloads",
     "pictures": "Pictures", "music": "Music", "videos": "Videos",
 }
+# "draw me a...", "generate an image of...", "make a logo" - a picture, not a file of text.
+_WANTS_A_PICTURE = re.compile(
+    r"\b(?:image|picture|photo|photograph|drawing|illustration|logo|icon|artwork|painting|render(?:ing)?|"
+    r"poster|wallpaper|thumbnail|diagram|chart|graph)\b|\bdraw\s+(?:me\s+)?a\b", re.IGNORECASE)
+# ...unless what is wanted is the code that makes it, which is squarely this skill's job.
+_JUST_THE_CODE = re.compile(r"\b(?:script|program|code|\.py\b|python|html|css|javascript|notebook)\b",
+                            re.IGNORECASE)
+
 _CODE_EXT = {"py", "pyw", "html", "htm", "js", "ts", "css", "java", "c", "cpp", "cs", "rb", "go", "rs",
              "php", "sh", "ps1", "bat", "json", "md", "txt", "csv"}
 
@@ -140,6 +148,12 @@ def run(request, context):
     # A Google Doc / Sheet / Drive request belongs to the google_docs/google_sheets skills, not a local file.
     if re.search(r"\bgoogle\s+docs?\b|\bgoogle\s+sheets?\b|\bspreadsheet\b|"
                  r"\b(?:in|to|on|from)\s+(?:my\s+)?(?:google\s+)?drive\b", request, re.IGNORECASE):
+        return None
+    # This skill writes text. It cannot draw, and a language model cannot hand back binary, so asking it
+    # for a picture produces a file that is a picture only in its name: "generate an image of a soda can"
+    # once became soda.png containing the model's own apology for being unable to do it. Decline, and let
+    # the request go to something that can actually make one.
+    if _WANTS_A_PICTURE.search(request) and not _JUST_THE_CODE.search(request):
         return None
     target, name = _target_path(request)
     if target is None:
