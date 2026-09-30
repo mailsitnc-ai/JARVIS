@@ -34,6 +34,8 @@ jarvis startup enable           # optional: keep the hotkey alive from sign-in
 | `jarvis improve <skill> "<reason>"` | Have JARVIS rewrite one of its own evolved skills |
 | `jarvis edit-self "<instruction>"` | Have JARVIS rewrite its own source (tested, auto-rollback) |
 | `jarvis soul [read\|edit\|history\|revert\|reset\|heartbeat]` | The files JARVIS is, and rewrites (see below) |
+| `jarvis gaps [build]` | What you asked for and didn't get — and building it |
+| `jarvis page [skill]` | Open a skill's own page (the app some skills come with) |
 | `jarvis agenda [add\|reflect\|on\|off]` | Its own to-do list, and the six-hourly self-review |
 | `jarvis startup enable\|disable\|status` | Start at sign-in and stay up (the keeper, see below) |
 
@@ -184,6 +186,76 @@ The shape is Naz Louis's Ada-SI ([nazirlouis/Ada-SI](https://github.com/nazirlou
 keeps its persona in markdown and consolidates its daily logs into `MEMORY.md` on the same one-file rule.
 `HABITS.md` is its `AGENTS.md`, renamed so nothing confuses it with the root `AGENTS.md` that coding agents
 read.
+
+### Waking up for the first time
+
+A brand-new install doesn't assume it's called JARVIS. `BOOTSTRAP.md` is seeded only when the soul folder
+is genuinely empty, and while it's there it goes first in the prompt: JARVIS asks what to call you, what
+you'd like to call it, how short an answer should be, and what it must never touch — writing your answers
+into its own files as you go. `jarvis soul bootstrap done` deletes the file, and it stops being introduced
+and starts just being itself. An install that already has files is never ambushed with this.
+
+### It knows what it can do
+
+Ada-SI keeps a `TOOLS.md`. A file would be a copy, and a copy of a list that changes every time JARVIS
+builds itself something is stale the first time it does — and then it's worse than nothing, because the
+model believes it. So the inventory is counted from the live registry on the way into the prompt, along
+with the reminder that the list isn't a limit. That's what stops "I can't do that" when it could have
+built the thing in thirty seconds.
+
+### A brain per job
+
+One model for everything was leaving money on the table in both directions: `gpt-oss-120b` writing "yes,
+sir" and a 0.5B coder drafting a skill. Each role now has its own fallback order (`llm.roles`):
+
+| Role | Used by | Wants |
+|------|---------|-------|
+| `chat` | conversation, understanding, the agent's next step | fast and personable |
+| `coder` | drafting, repairing and self-editing code | the strongest thing available |
+| `memory` | the half-hourly heartbeat | cheap — it runs whether or not you're there |
+
+`jarvis model <name>` still pins everything, because that's what pinning is for. `jarvis doctor` shows any
+role that differs from the general order.
+
+```bash
+jarvis config --set llm.roles.coder='["gemini","groq"]'
+```
+
+### Skills that remember, and skills with a screen
+
+Every skill JARVIS had ever built started from nothing each run, which capped evolution at one-shot
+answers. "Build me something that tracks X" was unbuildable and the forge had no way to say so. Now each
+skill gets one JSON file of its own (`core/skillstore.py`), reached through `context["store"]`:
+
+```python
+n = int(store.get("cups", 0)) + 1
+store.set("cups", n)
+```
+
+It's in the sandbox too, so a skill whose whole point is that it accumulates gets **verified accumulating**
+— three runs in, three different answers. It's capped, it can't be read by another skill, and a corrupt
+file reads as empty rather than breaking the skill for good.
+
+On top of that, a skill may have a page: `skills/pages/<skill>.html`, served by the desk at
+`/skill/<name>`, with `jarvis.load()` / `jarvis.save({...})` injected so it reads and writes that same
+store. A forged skill can declare one inline as `SKILL["page"]` and it's written out on install.
+
+The isolation there is the feature. The desk server is what JARVIS itself listens on, and `/ask` runs any
+command on this Mac — so a page written by a language model is never given the desk secret, which it could
+otherwise read straight out of `location.search`. It carries a token derived from that secret per skill: it
+can reach its own store, not another skill's, and not `/ask` at all.
+
+`water_tracker` is the worked example — ask it in words, or `jarvis page water_tracker` for the glasses.
+
+### Several gaps at once
+
+Ada-SI's Scout proposes 2–10 tools in one batch for you to approve. `jarvis gaps` is that list with the
+invention taken out: not what a model imagines might be useful, but what you asked for and didn't get.
+`jarvis gaps build` builds several with the normal confirmations in front of you; unattended reflection
+still takes one at a time. A miss that would work today is dropped from the list — the skill may have been
+built since, or a trigger has widened — because rebuilding those is how a self-improving system ends up
+with four calculators.
+
 
 ## The learning loop
 

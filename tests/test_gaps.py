@@ -83,5 +83,53 @@ class ChoosingTests(IsolatedCase):
         self.assertEqual(gaps.tried()[0]["tries"], 2)
 
 
+class StaleTests(unittest.TestCase):
+    """A miss that would work today is not a gap - rebuilding it is how you end up with four calculators."""
+
+    def test_a_request_that_routes_somewhere_now_is_no_longer_missing(self):
+        rows = [asked("activate hand controls"), asked("make a gantt chart")]
+        found = gaps.misses(rows, NOW, handled=lambda text: "hand" in text)
+        self.assertEqual([m["asked"] for m in found], ["make a gantt chart"])
+
+    def test_a_handled_check_that_throws_does_not_lose_the_gap(self):
+        rows = [asked("make a gantt chart")]
+        found = gaps.misses(rows, NOW, handled=lambda text: (_ for _ in ()).throw(RuntimeError("boom")))
+        self.assertEqual(len(found), 1)
+
+
+class BatchTests(IsolatedCase):
+    """Ada-SI proposes 2-10 tools at once. Same idea, with the invention taken out."""
+
+    def rows(self):
+        return [asked("transcribe this audio", ago=500), asked("transcribe the audio", ago=400),
+                asked("make a gantt chart", ago=300), asked("track my water intake", ago=200)]
+
+    def test_several_come_back_commonest_first(self):
+        found = gaps.several(self.rows(), now=NOW)
+        self.assertEqual(found[0]["times"], 2)
+        self.assertEqual(len(found), 3)
+
+    def test_the_limit_is_respected(self):
+        self.assertEqual(len(gaps.several(self.rows(), limit=2, now=NOW)), 2)
+
+    def test_by_default_a_gap_that_has_had_its_turn_is_left_out(self):
+        gaps.note_attempt("transcribe this audio", "failed", now=NOW - 3600)
+        asked_for = [g["asked"] for g in gaps.several(self.rows(), now=NOW)]
+        self.assertNotIn("transcribe the audio", asked_for)
+
+    def test_but_it_can_be_shown_marked_as_spent(self):
+        gaps.note_attempt("transcribe this audio", "failed", now=NOW - 3600)
+        found = gaps.several(self.rows(), now=NOW, include_spent=True)
+        spent = [g for g in found if g["spent"]]
+        self.assertEqual(len(spent), 1)
+        self.assertEqual(spent[0]["times"], 2)
+
+    def test_the_batch_and_the_single_pick_agree(self):
+        """`jarvis gaps` must show the same first item that reflection would go after on its own."""
+        one = gaps.worth_trying(self.rows(), NOW)
+        many = gaps.several(self.rows(), now=NOW)
+        self.assertEqual(one["asked"], many[0]["asked"])
+
+
 if __name__ == "__main__":
     unittest.main()

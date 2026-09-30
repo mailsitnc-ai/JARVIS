@@ -124,7 +124,7 @@ def understand(llm, request: str, history, skill_summaries: str, settings_hint: 
             + f"Skills: {skill_summaries or '(none)'}\n\n{settings_hint}\n\nMessage: {request}")
     messages.append({"role": "user", "content": body})
 
-    text = llm.complete(messages=messages, temperature=0.1, max_tokens=400)
+    text = llm.complete(messages=messages, temperature=0.1, max_tokens=400, role="chat")
     data = extract_json(text) or {}
 
     intent = str(data.get("intent", "")).strip().lower()

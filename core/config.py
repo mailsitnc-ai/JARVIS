@@ -32,6 +32,16 @@ DEFAULTS: dict[str, Any] = {
         "fallback_order": ["groq", "gemini", "ollama"],
         "timeout_s": 60,
         "max_retries": 4,
+        # Different work wants a different brain. Talking wants fast and personable; writing a skill
+        # wants the strongest thing available, because a bad draft costs three sandbox rounds; the
+        # heartbeat's memory pass wants cheap, since it runs every half hour whether or not you're there.
+        # A role with an empty list falls back to llm.fallback_order above. Pinning a provider with
+        # `jarvis model <name>` overrides every role, which is what pinning is for.
+        "roles": {
+            "chat": [],                          # conversation, understanding, the agent's next step
+            "coder": ["gemini", "groq", "ollama"],   # drafting, repairing and self-editing code
+            "memory": ["groq", "gemini", "ollama"],  # the half-hourly consolidation pass
+        },
         "groq": {
             "model": "openai/gpt-oss-120b",
             "base_url": "https://api.groq.com/openai/v1",

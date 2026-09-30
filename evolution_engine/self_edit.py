@@ -92,7 +92,7 @@ class SelfEditor:
                   "Which ONE file should be edited to do this? Reply with just its path from the list.")
         try:
             answer = self.llm.complete(prompt, system="Reply with exactly one file path from the list, nothing else.",
-                                       temperature=0.0, max_tokens=300)
+                                       temperature=0.0, max_tokens=300, role="coder")
         except LLMError:
             return None
         answer = str(answer).strip().strip("`'\"")
@@ -105,7 +105,7 @@ class SelfEditor:
         prompt = (f"File: {rel}\n\n--- current contents ---\n{source}\n--- end ---\n\n"
                   f"Change to make: {request}\n\nReturn the complete new contents of {rel}.")
         text = self.llm.complete(prompt, system=DRAFT_SYSTEM, temperature=0.15,
-                                 max_tokens=8000).strip()
+                                 max_tokens=8000, role="coder").strip()
         fence = _FENCE.match(text)
         return fence.group(1) if fence else text
 

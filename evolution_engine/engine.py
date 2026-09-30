@@ -155,7 +155,8 @@ class EvolutionEngine:
             self._emit("answer", "No new code needed; answering directly.")
             self._log("answered", request=request)
             try:
-                answer = self.llm.complete(request, system=ANSWER_SYSTEM, temperature=0.4, max_tokens=700)
+                answer = self.llm.complete(request, system=ANSWER_SYSTEM, temperature=0.4, max_tokens=700,
+                                           role="chat")
             except LLMError as exc:
                 return self._fail(request, str(exc), spec)
             return EvolutionOutcome("answer", answer=answer.strip(), spec=spec)
@@ -317,6 +318,25 @@ class EvolutionEngine:
         staging = target.with_name(f"_{target.stem}.installing")  # not *.py, so the loader never sees it half-written
         staging.write_text(header + code, encoding="utf-8")
         os.replace(staging, target)
+        self._install_page(target.stem, code)
+
+    def _install_page(self, name: str, code: str) -> None:
+        """A skill may declare SKILL["page"] - a page of its own. Write it out beside the module.
+
+        Read back off the installed module rather than parsed out of the source, so the page that gets
+        saved is the one the skill actually declares.
+        """
+        try:
+            from core import skillpages
+
+            scope: dict = {}
+            exec(compile(code, "<skill>", "exec"), scope)          # already sandbox-verified by here
+            html = (scope.get("SKILL") or {}).get("page")
+            if isinstance(html, str) and html.strip():
+                skillpages.write(name, html)
+                self._emit("install", f"'{name}' came with a page of its own.")
+        except Exception:
+            pass        # a page is a bonus; never let one stop a working skill from installing
 
     @staticmethod
     def _restore(target: Path, previous: str | None) -> None:

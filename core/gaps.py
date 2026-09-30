@@ -45,8 +45,14 @@ def _when(entry: dict) -> float:
         return 0.0
 
 
-def misses(interactions: list[dict], now: float | None = None) -> list[dict]:
-    """The requests that were asked and not delivered, oldest first."""
+def misses(interactions: list[dict], now: float | None = None, handled=None) -> list[dict]:
+    """The requests that were asked and not delivered, oldest first.
+
+    `handled(text) -> bool` says whether that request would work *today*. Plenty of old misses are no
+    longer missing: the skill was built since, or evolution was switched off that afternoon, or a trigger
+    has widened. Rebuilding those would hand JARVIS a second skill for something it already does, which
+    is how a self-improving system ends up with four calculators.
+    """
     now = time.time() if now is None else float(now)
     out = []
     for entry in interactions or []:
@@ -58,6 +64,12 @@ def misses(interactions: list[dict], now: float | None = None) -> list[dict]:
         at = _when(entry)
         if at and now - at > WITHIN:
             continue
+        if handled is not None:
+            try:
+                if handled(asked):
+                    continue
+            except Exception:
+                pass
         out.append({"asked": asked, "at": at, "words": set(keywords(asked))})
     return out
 
@@ -135,14 +147,38 @@ def _spent(group: dict, log: list[dict], now: float) -> bool:
     return False
 
 
-def worth_trying(interactions: list[dict], now: float | None = None) -> dict | None:
+def several(interactions: list[dict], limit: int = 5, now: float | None = None,
+            include_spent: bool = False, handled=None) -> list[dict]:
+    """Every gap worth a go, biggest first - for looking at all of them at once.
+
+    Ada-SI's Scout proposes two to ten tools in one batch and has you approve each. This is the same idea
+    with the invention taken out: the list is not what a model imagines might be useful, it is what he
+    actually asked for and did not get. Building them is a separate, attended step (`jarvis gaps build`),
+    because several new skills arriving unwatched is a bigger thing than one.
+    """
+    now = time.time() if now is None else float(now)
+    log = tried()
+    out = []
+    for group in cluster(misses(interactions, now, handled)):
+        spent = _spent(group, log, now)
+        if spent and not include_spent:
+            continue
+        out.append({"asked": group["asked"][-1], "times": len(group["asked"]),
+                    "words": sorted(group["words"]), "phrasings": list(group["asked"]),
+                    "last": group["last"], "spent": spent})
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def worth_trying(interactions: list[dict], now: float | None = None, handled=None) -> dict | None:
     """The gap to attempt next, or None when there is nothing fair to try.
 
     Returns {"asked": the phrasing to build from, "times": how often he has asked, "words": [...]}.
     """
     now = time.time() if now is None else float(now)
     log = tried()
-    for group in cluster(misses(interactions, now)):
+    for group in cluster(misses(interactions, now, handled)):
         if _spent(group, log, now):
             continue
         return {"asked": group["asked"][-1], "times": len(group["asked"]),

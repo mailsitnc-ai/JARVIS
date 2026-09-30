@@ -76,9 +76,27 @@ Follow this contract exactly:
   The broker handles safety, permission and verification itself, so just return what it returns. Do NOT add your own dry_run checks around it. During verification http_request returns "{}", so guard against empty results.
 - context["llm"](prompt) returns a string if you need language understanding; during verification it returns a placeholder, so the skill must still work without it.
 - context["run"]("some request") hands a sub-task to another existing skill and returns its text - use it to reuse skills (e.g. return context["run"]("what time is it")) instead of reimplementing them. During verification it returns a placeholder.
+- context["store"] is this skill's OWN small JSON store, and the only thing that survives between runs -
+  use it whenever the request is about keeping, tracking, counting, remembering or building something up
+  over time (a streak, a tally, a list, a high score, the last thing seen). Never write a data file yourself.
+    store.get("key", default)      read one value
+    store.set("key", value)        write one value
+    store.update(a=1, b=2)         write several
+    store.all()                    the whole dict
+    store.forget("key") / store.clear()
+  It holds JSON only (numbers, strings, lists, dicts) and it may be empty on the first run, so always pass
+  a default. It is present during verification too, so a skill that counts is checked counting.
 - Prefer the standard library. If you genuinely need a third-party package, add its pip name(s) to a
   "requires" list in SKILL (e.g. SKILL = {..., "requires": ["beautifulsoup4"]}) and import it normally;
   JARVIS installs it before running. Still use context["actions"].http_request for network, not requests.
+- ONLY when the request is plainly for something with a screen (an app, a tracker, a dashboard, a board,
+  a chart) may SKILL carry a "page": a complete standalone HTML document as a string, with its CSS and JS
+  inline, which JARVIS serves as that skill's own little app. It reads and writes the same store:
+    jarvis.load().then(function (d) { ... })     the skill's store, as an object
+    jarvis.save({cups: 3})                       merge those keys in
+  `jarvis` is already there - do not define it, do not fetch anything else, and do not use a CDN or any
+  outside script. run() must still work on its own and should return where the page is, e.g.
+  `return "Open it with: jarvis page <name>"`. For anything else, omit "page" entirely.
 - Never delete files. Never use eval, exec, ctypes, or input().
 - Handle bad or missing USER input gracefully (return a helpful message). But do NOT hide real bugs -
   let unexpected failures (bad imports, API errors, wrong attributes) raise instead of catching them and

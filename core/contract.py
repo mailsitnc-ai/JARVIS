@@ -76,6 +76,10 @@ def contract_problems(module) -> list[str]:
     if requires is not None and (not isinstance(requires, (list, tuple)) or not all(isinstance(r, str) for r in requires)):
         problems.append("SKILL['requires'] must be a list of pip package names")
 
+    page = meta.get("page")
+    if page is not None and (not isinstance(page, str) or not page.strip()):
+        problems.append("SKILL['page'] must be a non-empty HTML string when present")
+
     run = getattr(module, "run", None)
     if not callable(run):
         problems.append("module must define run(request, context)")

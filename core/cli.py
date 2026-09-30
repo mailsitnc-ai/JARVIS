@@ -513,6 +513,21 @@ def cmd_soul(args) -> int:
         print(("Back to the shipped version: " + ", ".join(done)) if done
               else "Already exactly as shipped.")
         return 0
+    if action == "bootstrap":
+        if (which or "").lower() in ("done", "finish", "complete"):
+            print("Done - BOOTSTRAP.md deleted. It's just itself now."
+                  if soul.finish_bootstrap() else "There was no introduction in progress.")
+            return 0
+        if not soul.start_bootstrap():
+            print("Couldn't write the introduction file.")
+            return 1
+        print("Introduction armed. Say anything to JARVIS and it will ask who it is and who you are,\n"
+              "writing your answers into its own files as you go. When you're both happy:\n"
+              "  jarvis soul bootstrap done")
+        return 0
+    if action in ("abilities", "tools"):
+        print(soul.abilities(budget=4000) or "No skills are loaded.")
+        return 0
     if action == "heartbeat":
         from . import heartbeat
         from .llm_router import LLMRouter
@@ -536,8 +551,109 @@ def cmd_soul(args) -> int:
     beat = load_settings().get("soul.heartbeat", True)
     state = __import__("core.heartbeat", fromlist=["state"]).state()
     when = state.get("ran")
+    if soul.bootstrapping():
+        print("\n  An introduction is in progress - JARVIS is still working out who it is.\n"
+              "  Finish it with: jarvis soul bootstrap done")
     print(f"  heartbeat {'on' if beat else 'off'}" +
           (f", last ran {_time.strftime('%H:%M', _time.localtime(float(when)))}" if when else ", not yet run"))
+    return 0
+
+
+def cmd_page(args) -> int:
+    """Open a skill's own page - the little app some skills come with."""
+    import json as _json
+
+    from window_manager import ipc
+
+    from . import skillpages
+
+    name = (args.skill or "").strip().lower()
+    if not name:
+        pages = skillpages.listed()
+        print(("Skills with a page of their own:\n  " + "\n  ".join(pages)) if pages
+              else "No skill has a page yet. Ask JARVIS to build something with one -\n"
+                   'e.g. "build me a water tracker app" - or write skills/pages/<skill>.html yourself.')
+        return 0
+    if not skillpages.exists(name):
+        print(f"'{name}' has no page. Skills that do: {', '.join(skillpages.listed()) or '(none)'}")
+        return 1
+    reply = ipc.send(f"page {name}", timeout=20)
+    if reply is None:
+        print("JARVIS isn't running - start it first: jarvis on")
+        return 1
+    try:
+        answer = reply if isinstance(reply, dict) else _json.loads(reply)
+    except (TypeError, ValueError):
+        answer = {}
+    address = str(answer.get("url") or "")
+    if not address:
+        print(answer.get("error") or "Couldn't work out where that page is being served.")
+        return 1
+    from . import oslayer
+
+    oslayer.open_path(address)      # `open`/`xdg-open`/startfile all take an http address
+    print(f"Opened {name}: {address}")
+    return 0
+
+
+def cmd_gaps(args) -> int:
+    """What you have asked for and didn't get - and, on request, building them.
+
+    Reflection closes one of these every six hours on its own. This is the attended version: see the
+    whole list, and build several in one go with the normal confirmations in front of you.
+    """
+    import time as _time
+
+    from . import gaps
+    from .config import MEMORY_DIR
+    from memory.store import MemoryStore
+
+    try:
+        asked_before = MemoryStore(MEMORY_DIR, 5000).interactions()
+    except OSError:
+        asked_before = []
+    from .skill_loader import SkillRegistry
+
+    registry = SkillRegistry()
+    registry.reload()
+    found = gaps.several(asked_before, limit=int(args.limit or 10), include_spent=True,
+                         handled=lambda text: bool(registry.match(text)))
+    action = (args.action or "list").lower()
+
+    if action in ("build", "forge"):
+        todo = [g for g in found if not g["spent"]][:max(1, int(args.count or 3))]
+        if not todo:
+            print("Nothing to build - everything you've asked for either works or has had its turn.")
+            return 0
+        print(f"Building {len(todo)} capability(ies) you asked for and didn't get:\n")
+        from .orchestrator import Jarvis
+
+        jarvis = Jarvis(on_event=_print_event, confirm=_terminal_confirm)
+        for gap in todo:
+            print(f"--- {gap['asked'][:70]}  (asked {gap['times']}x)")
+            outcome = jarvis.evolution.handle_missing(gap["asked"], build_only=True)
+            if outcome.kind == "skill":
+                gaps.note_attempt(gap["asked"], f"built {outcome.skill.name}")
+                print(f"    built: {outcome.skill.name}\n")
+            elif outcome.kind == "answer":
+                gaps.note_attempt(gap["asked"], "needed no skill after all")
+                print("    needed answering, not building\n")
+            else:
+                gaps.note_attempt(gap["asked"], f"failed: {outcome.detail}")
+                print(f"    couldn't: {outcome.detail or 'no version verified'}\n")
+        return 0
+
+    if not found:
+        print("Nothing outstanding - there's no request of yours that I couldn't handle.")
+        return 0
+    print("Things you asked for and didn't get:\n")
+    for gap in found:
+        when = _time.strftime("%d %b", _time.localtime(gap["last"])) if gap["last"] else "  -  "
+        mark = "had its turn" if gap["spent"] else f"asked {gap['times']}x"
+        print(f"  [{mark:>12}] {when}  {gap['asked'][:62]}")
+        if len(gap["phrasings"]) > 1:
+            print(f"                       also: {gap['phrasings'][0][:56]}")
+    print("\n  Build them now:  jarvis gaps build          (reflection does one every 6h on its own)")
     return 0
 
 
@@ -870,6 +986,9 @@ def cmd_doctor(args) -> int:
     print("\nLLM")
     print(f"  provider        {settings.get('llm.provider')}  (from {settings.origin('llm.provider')})")
     print(f"  fallback order  {' > '.join(router.order())}  (from {settings.origin('llm.fallback_order')})")
+    for role, order in router.roles().items():
+        if order != router.order():
+            print(f"  for {role:<11} {' > '.join(order)}")
     status = {name: (ok, reason, model) for name, ok, reason, model in router.status()}
     for name, (ok, reason, model) in status.items():
         print(f"  {mark(ok)} {name:<7} {model:<34} {reason}")
@@ -1067,10 +1186,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     soul_p = sub.add_parser("soul", help="the files JARVIS is, and rewrites (show/read/edit/history/revert/reset/heartbeat)")
     soul_p.add_argument("action", nargs="?", default="show",
-                        help="show | read <name> | edit <name> | history | revert <name> | reset [name] | heartbeat")
+                        help="show | read <name> | edit <name> | history | revert <name> | reset [name] | "
+                             "heartbeat | abilities | bootstrap [done]")
     soul_p.add_argument("rest", nargs="*", help="which file: soul, identity, user, memory, habits")
     soul_p.add_argument("--limit", type=int, default=20, help="how many history lines")
     soul_p.set_defaults(func=cmd_soul)
+
+    gaps_p = sub.add_parser("gaps", help="what you asked for and didn't get, and building them (list/build)")
+    gaps_p.add_argument("action", nargs="?", default="list", help="list | build")
+    gaps_p.add_argument("--limit", type=int, default=10, help="how many to list")
+    gaps_p.add_argument("--count", type=int, default=3, help="how many to build in one go")
+    gaps_p.set_defaults(func=cmd_gaps)
+
+    page_p = sub.add_parser("page", help="open a skill's own page (the little app some skills come with)")
+    page_p.add_argument("skill", nargs="?", help="which skill; omit to list the ones that have a page")
+    page_p.set_defaults(func=cmd_page)
 
     improve = sub.add_parser("improve", help="have JARVIS rewrite one of its own evolved skills")
     improve.add_argument("skill")

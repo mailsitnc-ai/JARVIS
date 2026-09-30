@@ -124,7 +124,7 @@ def consolidate(llm, known: str, happened: str) -> str:
             f"=== WHAT HAPPENED (journal since the last pass) ===\n{happened}\n\n"
             "Return the complete new MEMORY.md.")
     text = llm.complete(messages=[{"role": "system", "content": RULES}, {"role": "user", "content": body}],
-                        temperature=0.0, max_tokens=700)
+                        temperature=0.0, max_tokens=700, role="memory")
     return tidy(text)
 
 

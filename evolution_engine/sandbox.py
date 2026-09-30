@@ -30,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 HARNESS = HERE / "sandbox_harness.py"
 CONTRACT = HERE.parent / "core" / "contract.py"
 ACTIONS = HERE.parent / "core" / "actions.py"
+SKILLSTORE = HERE.parent / "core" / "skillstore.py"   # dependency-free, like the two above
 MARKER = "__JARVIS_SANDBOX_REPORT__"
 
 RISKY_NAMES = {"eval", "exec", "__import__", "breakpoint"}
@@ -329,7 +330,7 @@ def run_sandbox(code: str, *, expected_name: str, must_match: str, inputs: list[
         # No -I here (that would hide user-site packages we pip-install for skills); the scrubbed env
         # below is the real isolation - it strips API keys - and static checks reject destructive code.
         cmd = [python_executable(), "-X", "utf8", str(HARNESS), str(candidate), str(cases),
-               str(CONTRACT), str(ACTIONS)]
+               str(CONTRACT), str(ACTIONS), str(SKILLSTORE)]
         proc = subprocess.Popen(cmd, cwd=tmp, env=_sandbox_env(tmp), stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

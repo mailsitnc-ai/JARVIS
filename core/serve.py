@@ -127,6 +127,17 @@ class Headless:
         if head == "desk":
             from core import webui
             return {"ok": True, "url": webui.url() or webui.start()}
+        if head == "page":
+            from core import skillpages, webui
+
+            name = rest.strip().lower()
+            if not name:
+                return {"ok": True, "pages": skillpages.listed()}
+            if not skillpages.exists(name):
+                return {"ok": False, "error": f"'{name}' has no page of its own",
+                        "pages": skillpages.listed()}
+            webui.start()                 # the page needs the server the desk runs on
+            return {"ok": True, "url": webui.page_url(name)}
         if head == "ping":
             return {"ok": True, "pid": os.getpid(), "headless": True,
                     "up_for": int(time.time() - self.started)}

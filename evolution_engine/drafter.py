@@ -25,6 +25,15 @@ def _draft_prompt(description: str, plan: str, request: str, name: str, triggers
                 request=request, name=name, triggers=json.dumps(triggers))
 
 
+_A_SCREEN = re.compile(r"\b(?:app|page|ui|interface|dashboard|tracker|screen|board|chart|graph|"
+                      r"calendar|form|button|visual|widget)\b", re.IGNORECASE)
+
+
+def _wants_a_page(spec: CapabilitySpec, request: str) -> bool:
+    """Does this sound like something with a screen, rather than a sentence?"""
+    return bool(_A_SCREEN.search(f"{request} {spec.description} {spec.plan}"))
+
+
 def draft_skill(llm, spec: CapabilitySpec, request: str, feedback: str | None = None,
                 previous_code: str | None = None, temperature: float = 0.2, lessons: list[str] | None = None) -> str:
     prompt = _draft_prompt(spec.description, spec.plan, request, spec.name, spec.triggers)
@@ -38,6 +47,8 @@ def draft_skill(llm, spec: CapabilitySpec, request: str, feedback: str | None = 
                                                                   example["request"], example["name"], example["triggers"])})
         messages.append({"role": "assistant", "content": "```python\n" + example["code"] + "```"})
     messages.append({"role": "user", "content": prompt})
-    # A skill is small; a cap keeps a rambling small model from spending minutes on one draft.
-    text = llm.complete(messages=messages, temperature=temperature, max_tokens=900)
+    # A skill is small; a cap keeps a rambling small model from spending minutes on one draft. One that
+    # has to carry its own page is not small, so it gets more room - but only when it actually needs it.
+    room = 2600 if _wants_a_page(spec, request) else 900
+    text = llm.complete(messages=messages, temperature=temperature, max_tokens=room, role="coder")
     return extract_code(text)

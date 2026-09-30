@@ -230,6 +230,7 @@ def analyze(llm, request: str, skill_summaries: str) -> CapabilitySpec:
                                                          skills="- calculator: Evaluate arithmetic")})
         messages.append({"role": "assistant", "content": json.dumps(example_reply)})
     messages.append({"role": "user", "content": fill(ANALYZE_PROMPT, request=request, skills=skill_summaries or "(none)")})
-    text = llm.complete(messages=messages, temperature=0.1, max_tokens=350, json_schema=ANALYSIS_SCHEMA)
+    text = llm.complete(messages=messages, temperature=0.1, max_tokens=350, json_schema=ANALYSIS_SCHEMA,
+                        role="coder")
     data = extract_json(text)
     return normalize_spec(data, request) if data else heuristic_spec(request)

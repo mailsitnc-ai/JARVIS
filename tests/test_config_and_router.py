@@ -212,3 +212,83 @@ class OllamaStreamingTests(IsolatedCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoleTests(IsolatedCase):
+    """Different work wants a different brain: talking fast, drafting code strong, remembering cheap."""
+
+    def router(self, **overrides):
+        from core.config import load_settings
+        from core.llm_router import LLMRouter
+
+        settings = load_settings()
+        for key, value in overrides.items():
+            node = settings.data
+            parts = key.split(".")
+            for part in parts[:-1]:
+                node = node.setdefault(part, {})
+            node[parts[-1]] = value
+        return LLMRouter(settings)
+
+    def test_a_role_with_its_own_order_uses_it(self):
+        router = self.router(**{"llm.fallback_order": ["groq", "ollama"],
+                                "llm.roles": {"coder": ["ollama", "groq"]}})
+        self.assertEqual(router.order(), ["groq", "ollama"])
+        self.assertEqual(router.order("coder"), ["ollama", "groq"])
+
+    def test_a_role_with_no_order_of_its_own_falls_back(self):
+        router = self.router(**{"llm.fallback_order": ["groq", "gemini"], "llm.roles": {"chat": []}})
+        self.assertEqual(router.order("chat"), ["groq", "gemini"])
+
+    def test_a_role_nobody_configured_still_works(self):
+        """A new call site naming a role is not allowed to break because the config predates it."""
+        router = self.router(**{"llm.fallback_order": ["groq"], "llm.roles": {}})
+        self.assertEqual(router.order("translator"), ["groq"])
+
+    def test_pinning_a_model_beats_every_role(self):
+        """Pinning exists precisely to override the cleverness."""
+        router = self.router(**{"llm.provider": "gemini", "llm.roles": {"coder": ["ollama"]}})
+        self.assertEqual(router.order("coder"), ["gemini"])
+        self.assertEqual(router.order(), ["gemini"])
+
+    def test_the_role_decides_which_provider_is_actually_called(self):
+        called = []
+
+        class Provider:
+            def __init__(self, name):
+                self.name = name
+                self.model = name
+                self.last_usage = {}
+
+            def available(self):
+                return True, ""
+
+            def chat(self, messages, temperature, max_tokens, json_schema=None, progress=None):
+                called.append(self.name)
+                return "answered by " + self.name
+
+        from core.config import load_settings
+        from core.llm_router import LLMRouter
+
+        settings = load_settings()
+        settings.data["llm"]["provider"] = "auto"
+        settings.data["llm"]["fallback_order"] = ["groq", "gemini"]
+        settings.data["llm"]["roles"] = {"coder": ["gemini", "groq"]}
+        router = LLMRouter(settings, providers={"groq": Provider("groq"), "gemini": Provider("gemini")})
+        self.assertEqual(router.complete("hello"), "answered by groq")
+        self.assertEqual(router.complete("write code", role="coder"), "answered by gemini")
+        self.assertEqual(called, ["groq", "gemini"])
+
+    def test_roles_reports_what_each_one_resolves_to(self):
+        router = self.router(**{"llm.fallback_order": ["groq"], "llm.roles": {"coder": ["ollama"], "chat": []}})
+        self.assertEqual(router.roles(), {"coder": ["ollama"], "chat": ["groq"]})
+
+    def test_the_forge_asks_for_the_coder_and_conversation_asks_for_chat(self):
+        """The wiring, not just the ability: a role nothing passes is a role nothing uses."""
+        import inspect
+
+        from core import understand
+        from evolution_engine import drafter
+
+        self.assertIn('role="coder"', inspect.getsource(drafter.draft_skill))
+        self.assertIn('role="chat"', inspect.getsource(understand.understand))

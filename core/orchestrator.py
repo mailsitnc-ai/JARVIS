@@ -395,7 +395,8 @@ class Jarvis:
         messages.append({"role": "user", "content": request})
         self._emit("chat", "Replying...")
         try:
-            return self.llm.complete(messages=messages, temperature=0.5, max_tokens=300).strip() or "I'm here."
+            return self.llm.complete(messages=messages, temperature=0.5, max_tokens=300,
+                                     role="chat").strip() or "I'm here."
         except LLMError:
             return "I'm here, but my language model isn't reachable right now."
 
@@ -818,7 +819,7 @@ class Jarvis:
             asked_before = self.memory.interactions()
         except Exception:
             asked_before = []
-        gap = gaps.worth_trying(asked_before)
+        gap = gaps.worth_trying(asked_before, handled=lambda text: bool(self.candidates(text)))
         if gap is None:
             evolved = sum(1 for s in self.registry.skills.values() if getattr(s, "origin", "") == "evolved")
             return (f"Reflection: {evolved} evolved skill(s), none failing, and nothing he has asked for "
@@ -869,7 +870,7 @@ class Jarvis:
         except (ValueError, TypeError):
             return None
 
-    def _context(self, request: str, depth: int = 0) -> dict:
+    def _context(self, request: str, depth: int = 0, skill: str = "") -> dict:
         def ask_llm(prompt: str, system: str | None = None, temperature: float = 0.3, max_tokens: int = 1024) -> str:
             try:
                 return self.llm.complete(prompt, system=system, temperature=temperature, max_tokens=max_tokens)
@@ -883,10 +884,20 @@ class Jarvis:
         broker = ActionBroker(dry_run=False, permissions=self.permissions, confirm=self.confirm, emit=self._emit,
                               state_dir=self._state_dir, browser=self.settings.get("window.browser", "chrome"),
                               browser_port=int(self.settings.get("window.debug_port", 9222)))
-        return {"dry_run": False, "llm": ask_llm, "memory": recalled, "platform": platform_key(),
-                "emit": self._emit, "root": str(ROOT), "actions": broker, "permissions": self.permissions,
-                "run": lambda sub: self._subrun(sub, depth), "skills": sorted(self.registry.skills),
-                "focus": self._focus.snapshot()}
+        context = {"dry_run": False, "llm": ask_llm, "memory": recalled, "platform": platform_key(),
+                   "emit": self._emit, "root": str(ROOT), "actions": broker, "permissions": self.permissions,
+                   "run": lambda sub: self._subrun(sub, depth), "skills": sorted(self.registry.skills),
+                   "focus": self._focus.snapshot()}
+        if skill:
+            # Its own patch of disk, named after it, so a skill can keep a tally across runs. Only the
+            # skill being run gets one, and only its own.
+            try:
+                from .skillstore import for_skill
+
+                context["store"] = for_skill(skill)
+            except (ImportError, OSError, ValueError):
+                pass
+        return context
 
     def _execute(self, skill: Skill, request: str, depth: int = 0, repairs_left: int = 2) -> str | None:
         """Run a skill; if it fails (crashes OR returns a swallowed error), rebuild it and try again.
@@ -895,7 +906,7 @@ class Jarvis:
         wrong library usage). We observe the failure, feed it back to the drafter, and re-run - bounded.
         """
         try:
-            result = skill.run(request, self._context(request, depth))
+            result = skill.run(request, self._context(request, depth, skill=skill.name))
         except Blocked as exc:
             return str(exc)  # the user declined (or it's denied) - not a bug, don't repair
         except Exception:

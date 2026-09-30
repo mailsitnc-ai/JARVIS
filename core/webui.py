@@ -340,6 +340,8 @@ class Desk:
         return out
 
 
+from core import skillpages, skillstore    # a skill's own page, and the store behind it
+
 _ACTIVE: "Server | None" = None
 _HANDLERS: dict = {}
 
@@ -381,8 +383,35 @@ class Server:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _skill_route(self):
+                """("name", wants_data) for a /skill/... path, else None. Checked BEFORE the desk secret:
+                a skill page is never given that secret, because with it a forged page could drive
+                JARVIS through /ask. It carries a token good for its own store and nothing else."""
+                route = urlparse(self.path).path.rstrip("/")
+                if not route.startswith("/skill/"):
+                    return None
+                rest = route[len("/skill/"):]
+                name, _, tail = rest.partition("/")
+                if tail not in ("", "data"):
+                    return None
+                offered = parse_qs(urlparse(self.path).query).get("t", [""])[0]
+                if not skillpages.allowed(secret, name, offered):
+                    return ("", False)          # a real /skill path, but not with that token
+                return (name, tail == "data")
+
             def do_GET(self):
                 route = urlparse(self.path).path
+                mine = self._skill_route()
+                if mine is not None:
+                    name, wants_data = mine
+                    if not name:
+                        return self._send(403, "Not for this page.")
+                    if wants_data:
+                        return self._send(200, json.dumps(skillstore.for_skill(name).all()),
+                                          "application/json")
+                    html = skillpages.read(name)
+                    return self._send(200, html, "text/html; charset=utf-8") if html \
+                        else self._send(404, "that skill has no page")
                 if not self._allowed():
                     return self._send(403, "Not for this device.")
                 if route in ("/", "/index.html"):
@@ -456,8 +485,7 @@ class Server:
                     desk.feed.leave(channel)
 
             def do_POST(self):
-                if not self._allowed():
-                    return self._send(403, "Not for this device.")
+                mine = self._skill_route()
                 route = urlparse(self.path).path
                 length = min(int(self.headers.get("Content-Length") or 0), 64 * 1024)
                 raw = self.rfile.read(length).decode("utf-8", "replace") if length else "{}"
@@ -465,6 +493,23 @@ class Server:
                     sent = json.loads(raw or "{}")
                 except ValueError:
                     return self._send(400, "that isn't JSON")
+                if mine is not None:
+                    name, wants_data = mine
+                    if not name or not wants_data:
+                        return self._send(403, "Not for this page.")
+                    store = skillstore.for_skill(name)
+                    if sent.get("__clear"):
+                        store.clear()
+                        return self._send(200, json.dumps({}), "application/json")
+                    if not isinstance(sent, dict):
+                        return self._send(400, "that isn't an object")
+                    try:
+                        kept = store.update(**{str(k): v for k, v in sent.items()})
+                    except (ValueError, skillstore.StoreFull) as exc:
+                        return self._send(400, str(exc))
+                    return self._send(200, json.dumps(kept), "application/json")
+                if not self._allowed():
+                    return self._send(403, "Not for this device.")
                 if route == "/ask":
                     out = desk.submit(str(sent.get("text") or ""), bool(sent.get("spoken")))
                     return self._send(200, json.dumps(out), "application/json")
@@ -524,6 +569,20 @@ def running() -> bool:
 
 def url() -> str:
     return _ACTIVE.url() if running() else ""
+
+
+def page_url(name: str) -> str:
+    """Where one skill's own page is being served, or "" if there is no page or no server.
+
+    The token in it is derived from the desk secret and is good for that skill's store alone - see
+    core/skillpages.py for why it isn't the secret itself.
+    """
+    if not running() or not skillpages.exists(name):
+        return ""
+    try:
+        return skillpages.url(name, _ACTIVE.port, _ACTIVE.secret)
+    except ValueError:
+        return ""
 
 
 def desk() -> Desk | None:

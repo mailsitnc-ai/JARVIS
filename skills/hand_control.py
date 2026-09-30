@@ -17,7 +17,7 @@ SKILL = {
                    "fingers to scroll), e.g. 'watch my hands', 'enable hand control', 'stop watching my "
                    "hands'. Fingerspelling has its own skill (sign_language).",
     "triggers": [
-        r"\b(?:hand|gesture)\s+control\b",
+        r"\b(?:hand|gesture)\s+controls?\b",     # "hand controls" too: the plural matched nothing
         r"\bcontrol\b[^.\n]*\b(?:hand|hands|gesture|gestures)\b",
         r"\b(?:watch|read|track|use|follow)\b[^.\n]*\bmy\s+hands?\b",
         r"\b(?:enable|start|turn\s+on|use)\b[^.\n]*\bgestures?\b",

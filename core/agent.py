@@ -36,7 +36,7 @@ def next_action(llm, goal: str, plan, transcript, skill_summaries: str) -> dict:
             + ("\n".join(lines) if lines else "(nothing run yet)")
             + "\n\nWhat is the next step?")
     text = llm.complete(messages=[{"role": "system", "content": AGENT_SYSTEM}, {"role": "user", "content": body}],
-                        temperature=0.1, max_tokens=350)
+                        temperature=0.1, max_tokens=350, role="chat")
     data = extract_json(text) or {}
     return {"done": bool(data.get("done")), "next": str(data.get("next") or "").strip(),
             "answer": str(data.get("answer") or "").strip(), "thought": str(data.get("thought") or "").strip()}

@@ -367,11 +367,18 @@ class LLMRouter:
             usage = UsageStore()
         self.usage = usage
 
-    def order(self) -> list[str]:
+    def order(self, role: str | None = None) -> list[str]:
+        """Which providers to try, in order - for this role if it names its own, else the general one.
+
+        A pin (`jarvis model gemini`) beats every role: pinning exists precisely to override the
+        cleverness. An unknown role, or one with an empty list, falls through to llm.fallback_order, so
+        a new call site that names a role nobody configured still works.
+        """
         pinned = str(self.settings.get("llm.provider", "auto") or "auto").strip().lower()
         if pinned != "auto":
             return [pinned]
-        order = self.settings.get("llm.fallback_order") or list(self.providers)
+        order = (self.settings.get(f"llm.roles.{role}") if role else None) \
+            or self.settings.get("llm.fallback_order") or list(self.providers)
         if isinstance(order, str):
             order = order.split(",")
         seen: list[str] = []
@@ -381,13 +388,19 @@ class LLMRouter:
                 seen.append(name)
         return seen
 
+    def roles(self) -> dict:
+        """Each configured role and the order it actually resolves to, for `jarvis doctor`."""
+        named = self.settings.get("llm.roles") or {}
+        return {role: self.order(role) for role in named} if isinstance(named, dict) else {}
+
     def complete(self, prompt: str | None = None, *, messages: list[dict] | None = None, system: str | None = None,
-                 temperature: float = 0.2, max_tokens: int = 1024, json_schema: dict | None = None) -> str:
+                 temperature: float = 0.2, max_tokens: int = 1024, json_schema: dict | None = None,
+                 role: str | None = None) -> str:
         if messages is None:
             messages = ([{"role": "system", "content": system}] if system else []) + \
                        [{"role": "user", "content": prompt or ""}]
         failures: list[str] = []
-        for name in self.order():
+        for name in self.order(role):
             provider = self.providers.get(name)
             if provider is None:
                 failures.append(f"{name}: unknown provider")
@@ -409,7 +422,8 @@ class LLMRouter:
             except Exception:
                 pass
             return text
-        raise LLMError("no LLM provider could answer: " + (" | ".join(failures) or "none configured"))
+        raise LLMError((f"no LLM provider could answer this {role} work: " if role else
+                        "no LLM provider could answer: ") + (" | ".join(failures) or "none configured"))
 
     def status(self) -> list[tuple[str, bool, str, str]]:
         """Availability of each provider in the active order."""

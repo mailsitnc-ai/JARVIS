@@ -1,16 +1,19 @@
-"""Runs inside the sandbox process (python -I). Imports nothing from JARVIS except two
-dependency-free modules loaded by path: the contract checker and the action broker.
+"""Runs inside the sandbox process (python -I). Imports nothing from JARVIS except three
+dependency-free modules loaded by path: the contract checker, the action broker and the skill store.
 
 The broker is given to the candidate skill in dry-run mode, so a skill that opens apps, takes
-screenshots or touches files can be verified without doing any of it.
+screenshots or touches files can be verified without doing any of it. The store is real but throwaway -
+it lives in this process's scratch directory, so a skill whose whole point is that it accumulates gets
+verified accumulating, and nothing it writes outlives the check.
 
-argv: candidate_skill.py cases.json contract.py actions.py
+argv: candidate_skill.py cases.json contract.py actions.py skillstore.py
 """
 import builtins
 import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import traceback
@@ -41,11 +44,13 @@ def no_input(*_args, **_kwargs):
 
 def main():
     candidate_path, cases_path, contract_path, actions_path = sys.argv[1:5]
+    store_path = sys.argv[5] if len(sys.argv) > 5 else ""
     with open(cases_path, encoding="utf-8") as fh:
         cases = json.load(fh)
     builtins.input = no_input
     contract = load(contract_path, "jarvis_contract")
     actions_mod = load(actions_path, "jarvis_actions")
+    store_mod = load(store_path, "jarvis_skillstore") if store_path else None
     noise = io.StringIO()
 
     try:
@@ -76,6 +81,14 @@ def main():
             "skills": [],
             "emit": lambda *_a, **_kw: None,
         }
+        if store_mod is not None:
+            # A real store, in the sandbox's own scratch folder: a skill that keeps a tally is verified
+            # keeping one, and every key it writes dies with this directory.
+            try:
+                context["store"] = store_mod.Store(os.path.join(os.getcwd(), "skill_data"),
+                                                   cases["expected_name"])
+            except Exception:
+                pass
         try:
             with contextlib.redirect_stdout(noise):
                 result = module.run(text, context)

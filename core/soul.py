@@ -44,10 +44,19 @@ FILES = ("soul", "identity", "user", "memory", "habits")
 # What each file is called on disk, and the heading it gets in the prompt.
 _ON_DISK = {name: name.upper() + ".md" for name in FILES}
 _HEADING = {"soul": "WHO YOU ARE", "identity": "IDENTITY", "user": "THE USER",
-            "memory": "WHAT YOU KNOW ABOUT HIM", "habits": "HOW YOU WORK"}
+            "memory": "WHAT YOU KNOW ABOUT HIM", "abilities": "WHAT YOU CAN ALREADY DO",
+            "habits": "HOW YOU WORK"}
+
+# What reaches the model, most defining first. "abilities" is not a file - it is counted from the live
+# registry each time (see abilities()), and it sits before HABITS because a JARVIS that has forgotten it
+# can build things refuses work it could have done in thirty seconds, which is worse than being told the
+# rails twice.
+ORDER = ("soul", "identity", "user", "memory", "abilities", "habits")
+
+BOOTSTRAP = "BOOTSTRAP.md"   # only present on a fresh install; the ritual deletes it when it's done
 
 CAP = 6000          # per file: a soul that won't fit on two screens isn't a soul, it's a wiki
-BUDGET = 4200       # and the whole block, in the prompt, stays under this
+BUDGET = 5600       # and the whole block, in the prompt, stays under this
 KEEP_CHANGES = 200  # lines of history
 _MORE = "\n(...)"    # what a cropped file ends with
 
@@ -87,6 +96,13 @@ def ensure() -> Path:
         home.mkdir(parents=True, exist_ok=True)
     except OSError:
         return home
+    # A genuinely fresh install also gets the introduction ritual. An existing one does not: JARVIS
+    # already knows who it is here, and being interrogated about it again would be a step backwards.
+    if not any((home / _ON_DISK[name]).exists() for name in FILES):
+        try:
+            _put(home / BOOTSTRAP, (DEFAULTS_DIR / BOOTSTRAP).read_text(encoding="utf-8"))
+        except OSError:
+            pass
     for name in FILES:
         target = home / _ON_DISK[name]
         if target.exists():
@@ -212,20 +228,108 @@ def reset(name: str | None = None) -> list[str]:
     return done
 
 
+def bootstrap_path() -> Path:
+    return workspace() / BOOTSTRAP
+
+
+def read_bootstrap() -> str:
+    try:
+        return bootstrap_path().read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def bootstrapping() -> bool:
+    """True while the introduction ritual is still unfinished.
+
+    Seeds first, so asking the question on a brand-new install gets the real answer rather than "no,
+    because nothing has been written down yet".
+    """
+    ensure()
+    return bootstrap_path().is_file()
+
+
+def start_bootstrap() -> bool:
+    """Put the ritual back - for a fresh start, or because he asked to do it again."""
+    try:
+        ensure()
+        _put(bootstrap_path(), (DEFAULTS_DIR / BOOTSTRAP).read_text(encoding="utf-8"))
+        return True
+    except OSError:
+        return False
+
+
+def finish_bootstrap() -> bool:
+    """Delete the ritual. JARVIS stops being introduced and starts just being itself.
+
+    Seeds first, deliberately. Saying "done" on an install so fresh that nothing has been written yet has
+    to mean "I don't want the introduction" - otherwise it reports there was none in progress, and then
+    the very next thing JARVIS says begins with one.
+    """
+    ensure()
+    try:
+        bootstrap_path().unlink()
+        return True
+    except OSError:
+        return False
+
+
+def abilities(registry=None, budget: int = 520) -> str:
+    """What it can actually do, counted from the live registry rather than written down anywhere.
+
+    Ada-SI keeps a TOOLS.md for this. A file would be a copy, and a copy of a list that changes every
+    time JARVIS builds itself something goes stale the first time it does - and then it is worse than
+    nothing, because the model believes it. So this is generated on the way into the prompt.
+    """
+    try:
+        if registry is None:
+            from .skill_loader import SkillRegistry
+
+            registry = SkillRegistry()
+            registry.reload()
+        skills = getattr(registry, "skills", {}) or {}
+        names = sorted(skills)
+        evolved = [n for n in names if getattr(skills[n], "origin", "") == "evolved"]
+    except Exception:
+        return ""
+    if not names:
+        return ""
+    line = (f"You have {len(names)} skills right now"
+            + (f", {len(evolved)} of which you built yourself" if evolved else "")
+            + ". You are not limited to them: when he asks for something you have no skill for you write "
+            "one, verify it in a sandbox and use it - so never say you cannot do something you could "
+            "build. You can also keep notes in your own files, and rewrite your own source when asked.\n"
+            "The ones you have: ")
+    room = max(0, budget - len(line))
+    listed = ", ".join(names)
+    if len(listed) > room:
+        listed = listed[:room].rsplit(",", 1)[0] + ", ..."
+    return line + listed
+
+
 def prompt(budget: int = BUDGET) -> str:
     """The persona block for the system prompt, or "" when there is nothing on disk to say.
 
-    Trimmed from the back when it won't fit, because the files are in order of how much they define:
-    losing the tail of HABITS costs less than losing SOUL.
+    Everything that goes in is budgeted in one pass, in order of how much it defines JARVIS, and trimmed
+    from the back: losing the tail of HABITS costs less than losing SOUL. The introduction ritual, when
+    there is one, goes first and takes at most half - it is the only thing that matters on a first run,
+    but it must not be able to push out the files it is there to help write.
     """
     ensure()
-    blocks = []
+    pieces: list[tuple[str, str]] = []
+    if bootstrapping():
+        ritual = _strip_heading(read_bootstrap())
+        if ritual:
+            pieces.append(("YOU HAVE JUST WOKEN UP - DO THIS FIRST", ritual[:max(400, budget // 2)]))
+    for name in ORDER:
+        body = abilities() if name == "abilities" else _strip_heading(read(name))
+        if body:
+            pieces.append((_HEADING[name], body))
+
+    blocks: list[str] = []
     spent = 0
-    for name in FILES:
-        body = _strip_heading(read(name))
-        if not body:
-            continue
-        piece = f"=== {_HEADING[name]} ===\n{body}"
+    for heading, body in pieces:
+        piece = f"=== {heading} ===\n{body}"
         room = budget - spent
         if room < 200:
             break

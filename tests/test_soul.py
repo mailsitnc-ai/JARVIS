@@ -176,6 +176,78 @@ class VoiceTests(IsolatedCase):
         self.assertEqual(understand._rules(), understand.UNDERSTAND_SYSTEM)
 
 
+class BootstrapTests(IsolatedCase):
+    """The introduction ritual: only on a fresh install, and it deletes itself when it's done."""
+
+    def test_a_fresh_install_wakes_up_wanting_to_be_introduced(self):
+        self.assertTrue(soul.bootstrapping())
+
+    def test_the_ritual_goes_first_in_the_prompt(self):
+        text = soul.prompt()
+        self.assertIn("JUST WOKEN UP", text)
+        self.assertLess(text.index("JUST WOKEN UP"), text.index(soul._HEADING["soul"]))
+
+    def test_finishing_it_removes_it_for_good(self):
+        self.assertTrue(soul.finish_bootstrap())
+        self.assertFalse(soul.bootstrapping())
+        self.assertNotIn("JUST WOKEN UP", soul.prompt())
+
+    def test_finishing_twice_is_not_an_error_worth_raising(self):
+        soul.finish_bootstrap()
+        self.assertFalse(soul.finish_bootstrap())
+
+    def test_it_can_be_asked_for_again(self):
+        soul.finish_bootstrap()
+        self.assertTrue(soul.start_bootstrap())
+        self.assertTrue(soul.bootstrapping())
+
+    def test_an_install_that_already_has_files_is_not_ambushed(self):
+        """An existing JARVIS already knows who it is; asking again would be a step backwards."""
+        soul.ensure()
+        soul.finish_bootstrap()
+        soul.write("soul", "# SOUL\n\nSettled, thank you.")
+        soul.ensure()
+        self.assertFalse(soul.bootstrapping())
+
+
+class AbilitiesTests(IsolatedCase):
+    """What it can do is counted from the live registry, never copied into a file that would go stale."""
+
+    class Registry:
+        def __init__(self, names, evolved=()):
+            self.skills = {n: type("S", (), {"name": n, "origin": "evolved" if n in evolved else "builtin"})()
+                           for n in names}
+
+    def test_it_counts_what_it_has_and_what_it_built_itself(self):
+        text = soul.abilities(self.Registry(["a", "b", "c"], evolved={"c"}))
+        self.assertIn("3 skills", text)
+        self.assertIn("1 of which you built yourself", text)
+
+    def test_it_says_it_is_not_limited_to_them(self):
+        """The failure this prevents: refusing something it could have built in thirty seconds."""
+        text = soul.abilities(self.Registry(["a"]))
+        self.assertIn("never say you cannot", text)
+
+    def test_a_long_list_is_cropped_not_dumped_into_the_prompt(self):
+        text = soul.abilities(self.Registry([f"skill_{i}" for i in range(200)]), budget=400)
+        self.assertLessEqual(len(text), 420)
+        self.assertTrue(text.rstrip().endswith("..."))
+
+    def test_no_skills_means_nothing_is_claimed(self):
+        self.assertEqual(soul.abilities(self.Registry([])), "")
+
+    def test_a_registry_that_cannot_be_read_is_silent_rather_than_wrong(self):
+        class Broken:
+            @property
+            def skills(self):
+                raise OSError("no skills directory")
+
+        self.assertEqual(soul.abilities(Broken()), "")
+
+    def test_it_reaches_the_prompt(self):
+        self.assertIn("WHAT YOU CAN ALREADY DO", soul.prompt())
+
+
 class StatusTests(IsolatedCase):
     def test_status_reports_each_file_and_how_much_it_has_changed(self):
         soul.write("memory", "# MEMORY\n\n- one fact", why="test")
