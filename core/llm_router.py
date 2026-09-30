@@ -99,6 +99,7 @@ class OpenAICompatProvider:
         self.max_retries = int(settings.get("llm.max_retries", 4))
         self._sleep = sleep
         self.last_usage: dict = {}
+        self.last_finish: str = ""     # "stop", or "length" when the answer ran out of room
 
     @property
     def model(self) -> str:
@@ -126,9 +127,13 @@ class OpenAICompatProvider:
             response = http_json("POST", url, {**body, **extra}, headers, self.timeout)
             if response.status == 200:
                 try:
-                    content = response.body["choices"][0]["message"].get("content") or ""
+                    choice = response.body["choices"][0]
+                    content = choice["message"].get("content") or ""
                 except (TypeError, KeyError, IndexError):
                     raise LLMError(f"{self.name}: unexpected response: {response.text[:200]}")
+                # Why the model stopped. Thrown away until now, which meant a draft cut off mid-string
+                # arrived looking exactly like a model that writes broken Python - and got told so.
+                self.last_finish = str(choice.get("finish_reason") or "")
                 if not content.strip():
                     raise LLMError(f"{self.name}: empty response")
                 usage = (response.body or {}).get("usage") or {}
@@ -210,6 +215,7 @@ class OllamaProvider:
         self.cfg = settings.get("llm.ollama", {}) or {}
         self._tried_autostart = False
         self.last_usage: dict = {}
+        self.last_finish: str = ""
 
     @property
     def model(self) -> str:
@@ -343,6 +349,8 @@ class OllamaProvider:
                     if chunk.get("done"):
                         self.last_usage = {"prompt": chunk.get("prompt_eval_count", 0),
                                            "completion": chunk.get("eval_count", 0)}
+                        # Ollama calls it done_reason; "length" means num_predict ran out mid-sentence.
+                        self.last_finish = str(chunk.get("done_reason") or "")
                         break
         except OSError as exc:
             raise LLMError(f"ollama: stream interrupted: {exc}") from exc
@@ -361,6 +369,7 @@ class LLMRouter:
         self.settings = settings
         self.providers = providers if providers is not None else {name: cls(settings) for name, cls in PROVIDERS.items()}
         self.last_provider: str | None = None
+        self.last_finish: str = ""     # why the last answer stopped: "length" means it was cut off
         self.on_progress = None  # callable(str) for status updates during slow local generation
         if usage is None:
             from .usage import UsageStore
@@ -416,6 +425,7 @@ class LLMRouter:
                 failures.append(str(exc))
                 continue
             self.last_provider = name
+            self.last_finish = str(getattr(provider, "last_finish", "") or "")
             u = getattr(provider, "last_usage", None) or {}
             try:
                 self.usage.record(name, u.get("prompt", 0), u.get("completion", 0))

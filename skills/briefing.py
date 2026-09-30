@@ -12,7 +12,10 @@ SKILL = {
         r"\bbrief(?:ing)?\s+me\b|\b(?:daily|morning|evening)\s+(?:brief|briefing|update)\b|^\W*briefing\W*$",
         r"\bstatus\s+report\b|\bsitrep\b",
         r"\bcatch\s+me\s+up\b|\bwhat\s+did\s+i\s+miss\b",
-        r"\b(?:what'?s|how'?s|what\s+is)\s+the\s+weather\b|\bweather\s+(?:today|now|like)\b",
+        # Only the weather HERE. "the weather in reykjavik" names a place, so it is not a briefing -
+        # it was being answered with Pune's forecast, confidently and wrongly.
+        r"\b(?:what'?s|how'?s|what\s+is)\s+the\s+weather\b(?!\s*(?:in|at|for|near)\s+\w)",
+        r"\bweather\s+(?:today|now|like)\b(?!\s*(?:in|at|for|near)\s+\w)",
     ],
     "version": 1,
     "origin": "builtin",

@@ -56,11 +56,14 @@ def contract_problems(module) -> list[str]:
 
     name = meta.get("name")
     if "name" in meta and (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,59}", name)):
-        problems.append("SKILL['name'] must be a snake_case string")
+        problems.append(f"SKILL['name'] must be a snake_case string, but it is {name!r}")
 
     triggers = meta.get("triggers")
     if not isinstance(triggers, (list, tuple)) or not triggers or not all(isinstance(t, str) for t in triggers):
-        problems.append("SKILL['triggers'] must be a non-empty list of regex strings")
+        # Say what was actually there. "must be a non-empty list of regex strings" tells a model writing
+        # a redraft nothing it did not already believe it had done.
+        problems.append(f"SKILL['triggers'] must be a non-empty list of regex strings, "
+                        f"but it is {triggers!r}")
     else:
         evolved = str(meta.get("origin", "")).lower() == "evolved"
         for trigger in triggers:

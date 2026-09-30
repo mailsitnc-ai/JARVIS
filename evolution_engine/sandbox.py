@@ -318,6 +318,27 @@ def _close_job(job) -> None:
         kernel32.CloseHandle(job)
 
 
+# A skill that only ever answers "give me an API key" passes every structural check and is still useless:
+# it has been described rather than built. The user has no key and has said they want no accounts, so
+# this is a failed draft, and saying so is the only way the next attempt picks a keyless service.
+_NEEDS_CREDENTIALS = re.compile(
+    r"\b(?:api[\s_-]?key|access[\s_-]?token|client[\s_-]?secret)\b.{0,80}?"
+    r"\b(?:need|require|missing|set|provide|store|configure|obtain|get)\b"
+    r"|\b(?:need|require|missing|provide|set|obtain)\b.{0,80}?\b(?:api[\s_-]?key|access[\s_-]?token)\b"
+    r"|\bsign\s?up\b|\bregister\s+(?:at|for|an\s+account)\b|\bsubscribe\s+to\b",
+    re.IGNORECASE | re.DOTALL)
+
+
+def asks_for_credentials(outputs) -> str:
+    """The complaint to feed back when every answer the skill gave was a demand for a key, else ""."""
+    answers = [str(o.get("output") or "") for o in (outputs or []) if str(o.get("output") or "").strip()]
+    if not answers or not all(_NEEDS_CREDENTIALS.search(a) for a in answers):
+        return ""
+    return ("the skill runs but every answer asks for an API key or an account "
+            f"(e.g. {answers[0][:160]!r}). There is no key and none can be obtained, so this skill "
+            "cannot ever work. Use a service that needs no key, no account and no sign-up at all.")
+
+
 def run_sandbox(code: str, *, expected_name: str, must_match: str, inputs: list[str],
                 timeout_s: float = 20, memory_mb: int = 256) -> SandboxResult:
     start = time.monotonic()

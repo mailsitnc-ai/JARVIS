@@ -32,15 +32,17 @@ DEFAULTS: dict[str, Any] = {
         "fallback_order": ["groq", "gemini", "ollama"],
         "timeout_s": 60,
         "max_retries": 4,
-        # Different work wants a different brain. Talking wants fast and personable; writing a skill
-        # wants the strongest thing available, because a bad draft costs three sandbox rounds; the
-        # heartbeat's memory pass wants cheap, since it runs every half hour whether or not you're there.
-        # A role with an empty list falls back to llm.fallback_order above. Pinning a provider with
-        # `jarvis model <name>` overrides every role, which is what pinning is for.
+        # Different work can want a different brain: talking wants fast and personable, drafting a skill
+        # wants the best coder you have. A role with an empty list falls back to llm.fallback_order
+        # above. Pinning with `jarvis model <name>` overrides every role, which is what pinning is for.
+        # Every role inherits fallback_order until you give it one. Shipping an invented difference here
+        # was a mistake once already: putting a reasoning model first for "coder" meant its thinking ate
+        # the whole token budget and every draft arrived cut off mid-string. Set these when you have a
+        # model that is genuinely better at one job, not on a hunch.
         "roles": {
-            "chat": [],                          # conversation, understanding, the agent's next step
-            "coder": ["gemini", "groq", "ollama"],   # drafting, repairing and self-editing code
-            "memory": ["groq", "gemini", "ollama"],  # the half-hourly consolidation pass
+            "chat": [],      # conversation, understanding, the agent's next step
+            "coder": [],     # drafting, repairing and self-editing code
+            "memory": [],    # the half-hourly consolidation pass
         },
         "groq": {
             "model": "openai/gpt-oss-120b",
@@ -70,7 +72,10 @@ DEFAULTS: dict[str, Any] = {
     },
     "evolution": {
         "enabled": True,
-        "max_attempts": 3,
+        # One more go than before. An attempt is one model call; a build that fails is a capability the
+        # user doesn't get, so the trade is worth it - especially now that a draft cut off mid-string
+        # no longer burns one of these.
+        "max_attempts": 4,
         "sandbox_timeout_s": 20,
         "sandbox_memory_mb": 256,
         # Evolved skills may not delete files, eval/exec, use ctypes or shell=True unless this is on.

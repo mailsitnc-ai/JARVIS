@@ -219,6 +219,31 @@ def normalize_spec(data: dict, request: str) -> CapabilitySpec:
     )
 
 
+def make_buildable(spec: CapabilitySpec, request: str) -> CapabilitySpec:
+    """Give a spec the things a skill cannot be built without, whatever route it arrived by.
+
+    Some specs are never meant to be built - the greeting shortcut returns one with no triggers and no
+    plan, because it is going to be answered in words. When something forces that spec into the build
+    loop anyway (`jarvis evolve`, a gap being closed, the panel's build button), the engine writes its
+    empty trigger list into the draft and the sandbox rejects it: "SKILL['triggers'] must be a non-empty
+    list of regex strings". Three times, because redrafting cannot fix a list the engine itself supplies.
+
+    So the spec is repaired at the door instead. A build that cannot possibly verify must never start.
+    """
+    fallback = heuristic_spec(request)
+    if not spec.triggers:
+        spec.triggers = list(fallback.triggers)
+    if not spec.name or spec.name in _PLACEHOLDER_NAMES or spec.name == "chit_chat":
+        spec.name = fallback.name
+    if not spec.test_inputs:
+        spec.test_inputs = list(fallback.test_inputs)
+    if len(str(spec.plan or "").strip()) < 15:
+        spec.plan = fallback.plan
+    if not str(spec.description or "").strip():
+        spec.description = fallback.description
+    return spec
+
+
 def analyze(llm, request: str, skill_summaries: str) -> CapabilitySpec:
     if _GREETING.search(request):
         # Chit-chat: answer directly, no analysis LLM call needed.

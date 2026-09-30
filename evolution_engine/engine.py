@@ -23,11 +23,11 @@ from core.llm_router import LLMError
 
 from core.actions import Blocked
 
-from .analyzer import CapabilitySpec, _keywords, analyze, is_meta_request
+from .analyzer import CapabilitySpec, _keywords, analyze, is_meta_request, make_buildable
 from .drafter import draft_skill
 from .prompts import ANSWER_SYSTEM
-from .sandbox import (MODULE_TO_PIP, declared_requires, ensure_entry_point, enforce_skill_meta,
-                      missing_module, run_sandbox, static_check, tidy_top_level)
+from .sandbox import (MODULE_TO_PIP, asks_for_credentials, declared_requires, ensure_entry_point,
+                      enforce_skill_meta, missing_module, run_sandbox, static_check, tidy_top_level)
 
 
 @dataclass
@@ -149,7 +149,10 @@ class EvolutionEngine:
             return self._fail(request, f"Evolution needs an LLM and none answered. {exc}")
 
         if build_only and spec.kind == "answer":
-            spec.kind = "skill"  # force building: the caller wants it done, not explained
+            # Force building: the caller wants it done, not explained. An answer-spec was never meant to
+            # be built, though - it can arrive with no triggers and no plan - so repair it on the way in.
+            spec.kind = "skill"
+            spec = make_buildable(spec, request)
 
         if spec.kind == "answer":
             self._emit("answer", "No new code needed; answering directly.")
@@ -167,6 +170,7 @@ class EvolutionEngine:
             self._log("reused", request=request, skill=existing.name)
             return EvolutionOutcome("skill", skill=existing, spec=spec, reused=True)
 
+        spec = make_buildable(spec, request)   # a build that cannot verify must never start
         spec.name = self._free_name(spec.name)
         self._emit("plan", f"New capability '{spec.name}': {spec.description}")
         self._log("analyzed", request=request, skill=spec.name, triggers=spec.triggers, test_inputs=spec.test_inputs)
@@ -240,6 +244,7 @@ class EvolutionEngine:
                 code: str | None = None, repairing: bool = False) -> EvolutionOutcome:
         target = Path(target).resolve()
         lessons = self._recent_lessons()
+        last_feedback: str | None = None
         for attempt in range(1, self.max_attempts + 1):
             if self.cancel_check and self.cancel_check():  # user interrupted (Ctrl+Alt+C)
                 self._emit("interrupt", "Build interrupted.")
@@ -248,9 +253,17 @@ class EvolutionEngine:
             self._emit("draft", f"{verb} {spec.name} (attempt {attempt}/{self.max_attempts})...")
             # Warmer on each retry: at a fixed low temperature a small model re-emits the same broken draft.
             temperature = min(0.2 + 0.3 * (attempt - 1), 0.9)
+            # When the same complaint comes back twice, showing the model its own last attempt is what is
+            # holding it there - it edits round the edges of code that is wrong in the middle. Take the
+            # draft away, warm it up, and let it start again.
+            stuck = feedback is not None and feedback == last_feedback
+            if stuck:
+                self._emit("draft", "Same problem twice - starting that one from scratch instead.")
+                code, temperature = None, min(temperature + 0.25, 0.95)
+            last_feedback = feedback
             try:
                 code = draft_skill(self.llm, spec, request, feedback=feedback, previous_code=code,
-                                   temperature=temperature, lessons=lessons)
+                                   temperature=temperature, lessons=lessons, on_event=self._emit)
             except LLMError as exc:
                 return self._fail(request, f"Drafting needs an LLM and none answered. {exc}", spec, attempt)
 
@@ -278,6 +291,13 @@ class EvolutionEngine:
                 feedback = f"Sandbox verification failed at the {result.error}"
                 self._emit("reject", f"Sandbox failed: {_first_line(result.error)}")
                 self._log("rejected", skill=spec.name, attempt=attempt, stage="sandbox", detail=result.error[-2000:])
+                continue
+
+            begging = asks_for_credentials(result.outputs)
+            if begging:
+                feedback = "The skill verified, but " + begging
+                self._emit("reject", "It only asks for an API key - that isn't a working skill.")
+                self._log("rejected", skill=spec.name, attempt=attempt, stage="credentials", detail=begging)
                 continue
 
             previous = target.read_text(encoding="utf-8") if target.exists() else None

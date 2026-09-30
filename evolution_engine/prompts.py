@@ -97,6 +97,11 @@ Follow this contract exactly:
   `jarvis` is already there - do not define it, do not fetch anything else, and do not use a CDN or any
   outside script. run() must still work on its own and should return where the page is, e.g.
   `return "Open it with: jarvis page <name>"`. For anything else, omit "page" entirely.
+- NEVER choose a service that needs an API key, an account, a sign-up or a payment. JARVIS has no way to
+  get one, and a skill that answers "give me an API key" has not been built, it has been described.
+  Use something open: wttr.in/<place>?format=j1 or api.open-meteo.com for weather, api.frankfurter.app
+  for currency, api.coingecko.com for crypto prices, wikipedia.org/api/rest_v1 for facts, duckduckgo.com
+  html endpoints for search. If the only service you know needs a key, use a different approach entirely.
 - Never delete files. Never use eval, exec, ctypes, or input().
 - Handle bad or missing USER input gracefully (return a helpful message). But do NOT hide real bugs -
   let unexpected failures (bad imports, API errors, wrong attributes) raise instead of catching them and
