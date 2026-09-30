@@ -93,9 +93,28 @@ class Understanding:
     summary: str = ""
 
 
+def _rules() -> str:
+    """The classifier's instructions, plus who it is answering as.
+
+    Its 'reply' for a chat message is what the user actually reads, so without this the persona in the soul
+    files would be decorative whenever a cloud model is on - which is to say, nearly always. Only a short
+    extract goes in (soul.voice()), because this call happens on every request, not just the chatty ones.
+    """
+    try:
+        from . import soul
+
+        voice = soul.voice()
+    except Exception:
+        voice = ""
+    if not voice:
+        return UNDERSTAND_SYSTEM
+    return (UNDERSTAND_SYSTEM + "\n\nWhen you write 'reply', you are writing as JARVIS, in his own voice, "
+            "not as a neutral assistant. This is who he is:\n\n" + voice)
+
+
 def understand(llm, request: str, history, skill_summaries: str, settings_hint: str,
                focus_hint: str = "") -> Understanding:
-    messages = [{"role": "system", "content": UNDERSTAND_SYSTEM}]
+    messages = [{"role": "system", "content": _rules()}]
     for example_user, example_reply in _EXAMPLES:
         messages.append({"role": "user", "content": example_user})
         messages.append({"role": "assistant", "content": json.dumps(example_reply)})

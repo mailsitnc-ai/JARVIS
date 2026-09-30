@@ -51,6 +51,12 @@ class Headless:
             except Exception:
                 pass
 
+        try:
+            from core import soul
+
+            soul.ensure()       # its own files, seeded from the shipped defaults on a first run
+        except Exception as exc:
+            log.warning("soul unavailable: %s", exc)
         self.jarvis = Jarvis(on_event=engine_event, confirm=self.confirm)
         for filename, error in self.jarvis.registry.errors.items():
             log.warning("skill %s failed to load: %s", filename, error)
@@ -457,6 +463,28 @@ class Headless:
         except Exception as exc:
             log.warning("watching unavailable: %s", exc)
 
+    def initiative(self) -> None:
+        """The two loops that make JARVIS something with a life of its own rather than a prompt with hands.
+
+        The agenda is its to-do list - scheduled tasks and the six-hourly self-review. The heartbeat reads
+        the journal back and keeps what it knows about him current. Both are started whether or not a screen
+        is open: remembering him shouldn't depend on a window being up.
+        """
+        try:
+            from core import agenda
+
+            agenda.start(self.jarvis, emit=lambda text: _push("event", text=f"\U0001f4cb {text}"))
+        except Exception as exc:
+            log.warning("agenda unavailable: %s", exc)
+        try:
+            from core import heartbeat
+
+            heartbeat.start(self.settings, lambda: getattr(self.jarvis, "llm", None),
+                            emit=lambda text: (log.info("heartbeat: %s", text),
+                                               _push("event", text=f"\U0001f9e0 {text}")))
+        except Exception as exc:
+            log.warning("heartbeat unavailable: %s", exc)
+
     def say(self, text: str) -> None:
         try:
             from core import voice
@@ -498,6 +526,7 @@ def run(settings=None, desktop: bool = False) -> int:
         print("JARVIS failed to start - see the log.", flush=True)
         return 1
     engine.channels()
+    engine.initiative()        # its agenda and its memory, screen or no screen
     if desktop:
         engine.voice()
         engine.reminders()

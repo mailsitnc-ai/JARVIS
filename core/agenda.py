@@ -1,16 +1,22 @@
 """The agenda: JARVIS's own to-do list, so it can act on its own initiative over time.
 
-Each entry is a task with a trigger (once at a time / every N seconds / daily at HH:MM). A background
-scheduler in the daemon runs due tasks by handing their prompt to the orchestrator - but only while
-autonomy is on, because an unattended action can't stop to ask permission. Tasks persist across restarts
-in %APPDATA%\\JARVIS\\agenda.json. A special kind "reflection" triggers JARVIS's self-review instead of a
-plain request. This module is pure logic (scheduling is deterministic, wall-clock injected) so it's testable.
+Each entry is a task with a trigger (once at a time / every N seconds / daily at HH:MM). `start()` runs a
+scheduler in the daemon that hands due tasks to the orchestrator. Tasks persist across restarts in the user
+data directory, as agenda.json. A special kind "reflection" triggers JARVIS's self-review instead of a plain
+request. The scheduling itself is pure logic with the wall clock injected, so all of it is testable.
+
+Two gates, because the two kinds of task are not alike. A plain task reaches out into the world with nobody
+sitting there to be asked, so it waits for autonomy. Reflection only ever touches JARVIS's own insides - a
+sandboxed skill rewrite that rolls back if it won't hold - so it runs either way. Anything else would mean
+JARVIS needs permission to think about itself, and self-improvement would be off for anyone who left the
+safety on.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import json
 import threading
+import time
 import uuid
 
 from .config import user_dir, write_json_atomic
@@ -153,6 +159,21 @@ class AgendaStore:
                 out.append(t)
         return out
 
+    def defer(self, task_id: str, at: _dt.datetime | None = None) -> None:
+        """Push a task past this turn without counting it as having run - it wasn't allowed to."""
+        at = at or now()
+        with self._lock:
+            data = self._read()
+            for t in data.get("tasks", []):
+                if t["id"] != task_id:
+                    continue
+                trigger = t.get("trigger", {})
+                # A one-shot has no "next" of its own; an hour is long enough not to spin, short enough
+                # that turning autonomy on doesn't mean waiting until tomorrow.
+                t["next_run"] = to_iso(at + _dt.timedelta(hours=1)
+                                       if str(trigger.get("type")) == "once" else next_run(trigger, at))
+            self._write(data)
+
     def mark_ran(self, task_id: str, result: str, at: _dt.datetime | None = None) -> None:
         at = at or now()
         with self._lock:
@@ -168,3 +189,61 @@ class AgendaStore:
                 else:
                     t["next_run"] = to_iso(next_run(t["trigger"], at))
             self._write(data)
+
+
+# ---- the scheduler that actually works the list -------------------------------------------------
+
+GAP = 30.0        # how often the list is looked at
+SETTLE = 45.0     # and not until JARVIS has finished starting up
+
+
+def internal(task: dict) -> bool:
+    """True for work that stays inside JARVIS - reflection touches its own skills and nothing else."""
+    return str(task.get("kind") or "") == "reflection"
+
+
+def allowed(task: dict, permissions) -> bool:
+    if internal(task):
+        return True
+    try:
+        return bool(permissions.autonomy())
+    except Exception:
+        return False
+
+
+def work(jarvis, at: _dt.datetime | None = None) -> list[str]:
+    """Run everything that is due and allowed. Returns a line for each one, for the panel."""
+    store = getattr(jarvis, "agenda", None) or AgendaStore()
+    if not store.enabled():
+        return []
+    at = at or now()
+    said = []
+    for task in store.due(at):
+        if not allowed(task, getattr(jarvis, "permissions", None)):
+            store.defer(task["id"], at)
+            continue
+        try:
+            result = str(jarvis.run_agenda_task(task))
+        except Exception as exc:
+            result = f"failed: {exc}"
+        store.mark_ran(task["id"], result, at)
+        said.append(f"{task.get('title') or task.get('prompt', 'task')}: {result}"[:300])
+    return said
+
+
+def start(jarvis, emit=None, gap: float = GAP, settle: float = SETTLE) -> threading.Thread | None:
+    """Look at the agenda every half minute for as long as JARVIS is up."""
+    def loop():
+        time.sleep(settle)
+        while True:
+            try:
+                for line in work(jarvis):
+                    if emit:
+                        emit(line)
+            except Exception:
+                pass
+            time.sleep(gap)
+
+    thread = threading.Thread(target=loop, name="jarvis-agenda", daemon=True)
+    thread.start()
+    return thread

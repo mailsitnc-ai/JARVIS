@@ -33,6 +33,8 @@ jarvis startup enable           # optional: keep the hotkey alive from sign-in
 | `jarvis autonomy on\|off\|status` | Unleash it: act without asking, skip plan review, allow risky calls |
 | `jarvis improve <skill> "<reason>"` | Have JARVIS rewrite one of its own evolved skills |
 | `jarvis edit-self "<instruction>"` | Have JARVIS rewrite its own source (tested, auto-rollback) |
+| `jarvis soul [read\|edit\|history\|revert\|reset\|heartbeat]` | The files JARVIS is, and rewrites (see below) |
+| `jarvis agenda [add\|reflect\|on\|off]` | Its own to-do list, and the six-hourly self-review |
 | `jarvis startup enable\|disable\|status` | Start at sign-in and stay up (the keeper, see below) |
 
 ## Controlled access to your PC
@@ -127,6 +129,61 @@ JARVIS can also **speak** (Windows text-to-speech): "say hello", "read this alou
 **Skills manager:** the **⚙ skills** button (top-right of the panel) opens a window listing every skill -
 builtin and evolved - where you can read a skill's description/triggers, **view its source**, **disable/enable**
 it, and **delete** evolved ones (a copy is archived). Disabling renames the file so the loader skips it.
+
+## Becoming someone (the self-evolving part)
+
+Everything below this line is about gaining *hands*: a skill it didn't have, a fix for one that broke. That
+is self-*extension*. It could do all of it and still wake up every morning with exactly the character
+somebody typed into `core/orchestrator.py` line 45.
+
+So identity lives on disk instead, as five markdown files JARVIS reads on every turn and writes itself
+(`core/soul.py`). They are seeded from `soul_defaults/` on the first run into the user data directory —
+never into this repository, which is public, because `USER.md` and `MEMORY.md` are about a person.
+
+| File | What it holds |
+|------|---------------|
+| `SOUL.md` | its manner, what it values, where the lines are |
+| `IDENTITY.md` | its name, what it calls you, how it sounds |
+| `USER.md` | who you are and how you like things done |
+| `MEMORY.md` | durable facts, kept current by the heartbeat |
+| `HABITS.md` | operating rules — plan first, confirm before anything irreversible |
+
+Three ways they change:
+
+- **You tell it.** "remember that the deploy key is in 1Password" → `MEMORY.md`. "call me boss" →
+  `IDENTITY.md`. "from now on always show me the diff first", "be less chatty" → `SOUL.md`. No model call:
+  what you said goes in the way you said it (`skills/shape_yourself.py`).
+- **The heartbeat.** Every half hour a quiet turn reads the journal since it last looked, compares it with
+  `MEMORY.md`, and rewrites `MEMORY.md` — names, deadlines, decisions, standing preferences; not moods and
+  not "open chrome" (`core/heartbeat.py`). The scope is enforced in code, not asked for in the prompt: that
+  pass calls `soul.write("memory", …)` and nothing else, so however the model is steered by something that
+  ended up in the journal, it cannot reach `SOUL.md`. A rewrite that would throw away most of what was
+  already known is refused outright — a bad minute must not become amnesia.
+- **Reflection.** Every six hours, JARVIS reviews itself: first it rewrites whichever evolved skill has been
+  failing most, and if nothing is failing it goes looking for a **gap** — something you asked for and were
+  told it couldn't do (`core/gaps.py`, reading the routes in the memory store). It groups the phrasings that
+  are really the same wish, picks the one you have hit most, and builds it through the ordinary verified
+  forge. Nothing is invented: a capability has to have been asked for out loud to count, because a model
+  left to imagine what it might need writes fourteen skills nobody wanted. A gap is tried twice, then left
+  alone.
+
+Reflection and the heartbeat run whether or not autonomy is on — they only touch JARVIS's own insides, and
+needing permission to think about yourself would mean self-improvement is off by default. Ordinary scheduled
+tasks still wait for autonomy, because they act on the world with nobody there to be asked.
+
+```bash
+jarvis soul                     # what it has made of itself
+jarvis soul read soul           # in its own words
+jarvis soul history             # every change, and why
+jarvis soul revert soul         # undo the last one
+jarvis soul heartbeat           # run the memory pass now
+jarvis agenda reflect           # schedule the six-hourly self-review
+```
+
+The shape is Naz Louis's Ada-SI ([nazirlouis/Ada-SI](https://github.com/nazirlouis/Ada-SI)), whose Scout
+keeps its persona in markdown and consolidates its daily logs into `MEMORY.md` on the same one-file rule.
+`HABITS.md` is its `AGENTS.md`, renamed so nothing confuses it with the root `AGENTS.md` that coding agents
+read.
 
 ## The learning loop
 

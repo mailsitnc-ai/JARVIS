@@ -452,8 +452,101 @@ def _parse_duration(text: str) -> int | None:
     return int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
 
 
+def cmd_soul(args) -> int:
+    """The files JARVIS is - show them, read one, undo one, or run the memory pass by hand."""
+    import time as _time
+
+    from . import soul
+
+    action = (args.action or "show").lower()
+    which = (args.rest[0] if args.rest else None)
+
+    if action in ("read", "cat", "show") and which:
+        try:
+            print(soul.read(which))
+        except KeyError as exc:
+            print(exc)
+            return 1
+        return 0
+    if action == "edit":
+        if not which:
+            print("Which one? " + ", ".join(soul.FILES))
+            return 1
+        try:
+            target = soul.path_for(which)
+        except KeyError as exc:
+            print(exc)
+            return 1
+        soul.ensure()
+        from . import oslayer
+
+        oslayer.open_path(str(target))
+        print(f"Opened {target}")
+        return 0
+    if action == "history":
+        entries = soul.history(limit=int(args.limit or 20), name=which)
+        if not entries:
+            print("It has not changed itself yet.")
+            return 0
+        for entry in entries:
+            when = _time.strftime("%Y-%m-%d %H:%M", _time.localtime(entry["at"]))
+            grew = f"{entry['grew']:+d}" if entry["grew"] else "same size"
+            print(f"  {when}  {entry['file']:<9} {grew:>9}  {entry['why'] or '(no reason given)'}")
+        return 0
+    if action == "revert":
+        if not which:
+            print("Which one? " + ", ".join(soul.FILES))
+            return 1
+        try:
+            result = soul.revert(which)
+        except KeyError as exc:
+            print(exc)
+            return 1
+        print(result.get("detail") or ("Reverted." if result.get("ok") else "Couldn't."))
+        return 0 if result.get("ok") else 1
+    if action == "reset":
+        try:
+            done = soul.reset(which)
+        except KeyError as exc:
+            print(exc)
+            return 1
+        print(("Back to the shipped version: " + ", ".join(done)) if done
+              else "Already exactly as shipped.")
+        return 0
+    if action == "heartbeat":
+        from . import heartbeat
+        from .llm_router import LLMRouter
+
+        state = heartbeat.state()
+        if state.get("ran"):
+            print("Last pass: " + _time.strftime("%Y-%m-%d %H:%M", _time.localtime(float(state["ran"])))
+                  + (f"  ({state['trouble']})" if state.get("trouble") else ""))
+        print("Running a pass now...")
+        said = heartbeat.tick(LLMRouter(load_settings()), force=True)
+        print(said or "Nothing new was worth keeping.")
+        return 0
+
+    # default: what it has made of itself
+    report = soul.status()
+    print(f"JARVIS keeps itself in {report['where']}\n")
+    for item in report["files"]:
+        mark = "as shipped" if item["untouched"] else "its own"
+        print(f"  {item['file']:<13} {item['bytes']:>6} bytes   {mark}")
+    print(f"\n  {report['changes']} change(s) recorded - jarvis soul history")
+    beat = load_settings().get("soul.heartbeat", True)
+    state = __import__("core.heartbeat", fromlist=["state"]).state()
+    when = state.get("ran")
+    print(f"  heartbeat {'on' if beat else 'off'}" +
+          (f", last ran {_time.strftime('%H:%M', _time.localtime(float(when)))}" if when else ", not yet run"))
+    return 0
+
+
 def cmd_agenda(args) -> int:
-    """JARVIS's own to-do list - scheduled tasks it runs on its own initiative (while autonomy is on)."""
+    """JARVIS's own to-do list - scheduled tasks it runs on its own initiative.
+
+    A plain task waits for autonomy, because it acts on the world with nobody there to be asked.
+    Self-reflection doesn't: it only rewrites JARVIS's own sandbox-verified skills.
+    """
     from .agenda import AgendaStore, describe_trigger
 
     store = AgendaStore()
@@ -475,7 +568,9 @@ def cmd_agenda(args) -> int:
                 store.set_task_enabled(existing[0]["id"], True)
             else:
                 store.add("Self-reflection", "__reflect__", {"type": "interval", "seconds": 6 * 3600}, kind="reflection")
-            print("Self-reflection scheduled every 6h (runs only while autonomy is on).")
+            print("Self-reflection scheduled every 6h. It runs whether or not autonomy is on - it only\n"
+                  "touches JARVIS's own skills, and every rewrite is sandbox-verified and rolled back if\n"
+                  "it doesn't hold.")
         return 0
     if action == "add":
         prompt = " ".join(args.rest).strip()
@@ -497,6 +592,8 @@ def cmd_agenda(args) -> int:
             trigger = {"type": "interval", "seconds": secs}
         task = store.add(args.title or prompt[:40], prompt, trigger)
         print(f"Added task {task['id']}: {task['title']} ({describe_trigger(trigger)}). Runs while autonomy is on.")
+        if not store.enabled():
+            print("The scheduler is off, though, so nothing will fire: jarvis agenda on")
         return 0
     if action == "remove":
         if not args.rest:
@@ -520,7 +617,8 @@ def cmd_agenda(args) -> int:
 
     # default: list
     tasks = store.list()
-    print(f"Agenda scheduler: {'ON' if store.enabled() else 'OFF'}   (tasks run only while autonomy is on)\n")
+    print(f"Agenda scheduler: {'ON' if store.enabled() else 'OFF'}   "
+          "(tasks wait for autonomy; self-reflection doesn't)\n")
     if not tasks:
         print('  (empty)   add one:  jarvis agenda add "summarize my day" --daily 18:00')
         return 0
@@ -966,6 +1064,13 @@ def build_parser() -> argparse.ArgumentParser:
     agenda.add_argument("--once", help="a single time: 'YYYY-MM-DD HH:MM'")
     agenda.add_argument("--title", help="a short name for the task")
     agenda.set_defaults(func=cmd_agenda)
+
+    soul_p = sub.add_parser("soul", help="the files JARVIS is, and rewrites (show/read/edit/history/revert/reset/heartbeat)")
+    soul_p.add_argument("action", nargs="?", default="show",
+                        help="show | read <name> | edit <name> | history | revert <name> | reset [name] | heartbeat")
+    soul_p.add_argument("rest", nargs="*", help="which file: soul, identity, user, memory, habits")
+    soul_p.add_argument("--limit", type=int, default=20, help="how many history lines")
+    soul_p.set_defaults(func=cmd_soul)
 
     improve = sub.add_parser("improve", help="have JARVIS rewrite one of its own evolved skills")
     improve.add_argument("skill")

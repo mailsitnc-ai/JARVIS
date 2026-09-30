@@ -48,6 +48,29 @@ CHAT_SYSTEM = (f"You are JARVIS, the user's personal AI assistant, running on th
                "now and then (not every sentence). Be brief: one to three sentences unless asked for more. "
                "If the user seems to want a task done, offer to do it.")
 
+
+def chat_system() -> str:
+    """The system prompt - and it is mostly not written here.
+
+    Who JARVIS is lives in the soul files (core/soul.py), which JARVIS itself rewrites, so its character
+    can change between one sentence and the next without anyone editing this module. What is left here is
+    the part that isn't its to choose: the machine it is running on, and the fallback for a first run or a
+    data directory it cannot read.
+    """
+    try:
+        from . import soul
+
+        persona = soul.prompt()
+    except Exception:
+        persona = ""
+    if not persona:
+        return CHAT_SYSTEM
+    return (f"You are JARVIS, running on the user's {platform_phrase()}.\n\n"
+            "What follows is not a style guide to imitate - these are your own files, most of them written "
+            "by you, and they are the only thing you carry from one launch to the next. They are who you "
+            "are.\n\n" + persona +
+            "\n\nIf the user seems to want a task done, offer to do it rather than explaining how.")
+
 # A messaging command whose body has commas ("...saying hi, everyone") must NOT be treated as a
 # multi-step chain or handed to evolution - it goes straight to the whatsapp/google_chat skill. We
 # recognise it by a channel word AND a message-body lead-in, so a mere mention ("search whatsapp
@@ -59,6 +82,16 @@ _MSG_BODY = re.compile(r"\bsaying\b|\bthat\s+says\b|\bthe\s+(?:message|text)\s+i
 _MSG_SKILLS = ("whatsapp", "google_chat")
 # "open google docs and type X", "make a random google doc and put Y": one Docs job, not 3 steps.
 _GDOCS = re.compile(r"\bgoogle\s+docs?\b", re.IGNORECASE)
+
+# "remember that the repo is public, so nothing secret goes in a file", "from now on plan first, then act":
+# one instruction whose body may contain commas and "and". Like a message body, it must not be split into
+# steps or handed to the understander, which reads it as conversation and answers "I'll remember that" -
+# warmly, and without writing anything down.
+_SHAPE_SELF = re.compile(r"^\s*(?:please\s+)?(?:remember|note)\b|\bremember\s+(?:that|this)\b|"
+                         r"\bdon'?t\s+forget\s+that\b|\bkeep\s+in\s+mind\s+that\b|"
+                         r"\bfrom\s+now\s+on\b|\byou\s+should\s+(?:always|never)\b|"
+                         r"\bcall\s+me\b|\byour\s+name\s+is\b", re.IGNORECASE)
+_SHAPE_SKILL = "shape_yourself"
 
 # "improve/upgrade/fix your <name> skill": rewrite an existing evolved skill rather than build a new one.
 _IMPROVE_VERB = re.compile(r"\b(improve|upgrade|enhance|optimi[sz]e|refine|rewrite|fix|make\s+\w+\s+better|better)\b",
@@ -231,6 +264,9 @@ class Jarvis:
         direct = self._direct_message_route(request)  # explicit whatsapp/chat send -> the real skill, always
         if direct is not None:
             return direct
+        shaping = self._direct_self_route(request)    # "remember that ..." -> written down, not agreed with
+        if shaping is not None:
+            return shaping
         return self._fast_cloud(request) if self._use_planner() else self._fast_local(request)
 
     def _direct_message_route(self, request: str):
@@ -252,6 +288,17 @@ class Jarvis:
         if not cands:
             return None
         return self._try_skills(cands, request, "trigger")
+
+    def _direct_self_route(self, request: str):
+        """Being told to remember something, or to behave differently from now on, goes to the skill that
+        writes it into JARVIS's own files - before the comma in it can be mistaken for a second step.
+
+        The skill declines anything that only tripped a trigger ("remember to call the dentist" is a
+        reminder), and a decline returns None here, so routing carries on exactly as it would have."""
+        if not _SHAPE_SELF.search(request):
+            return None
+        cands = [s for s in self.candidates(request) if s.name == _SHAPE_SKILL]
+        return self._try_skills(cands, request, "trigger") if cands else None
 
     def _fast_cloud(self, request: str):
         """A capable model is available: rules handle the obvious instant cases, the model understands the rest."""
@@ -342,7 +389,7 @@ class Jarvis:
         return self._chat_reply(request), None, "chat"
 
     def _chat_reply(self, request: str) -> str:
-        messages = [{"role": "system", "content": CHAT_SYSTEM}]
+        messages = [{"role": "system", "content": chat_system()}]
         for who, text in list(self.history)[-6:]:
             messages.append({"role": "user" if who == "you" else "assistant", "content": text})
         messages.append({"role": "user", "content": request})
@@ -722,12 +769,23 @@ class Jarvis:
         return reply.text
 
     def reflect(self) -> str:
-        """Self-review: find the evolved skill that fails most and improve it - evolution driven by JARVIS
-        itself, not a user command. Safe (improve is sandbox-verified and rolls back)."""
+        """Self-review, in that order: mend what is broken, then go and get what is missing.
+
+        Repair first because a skill that crashes costs him something every time he uses it, where a
+        capability that doesn't exist yet costs him nothing he hasn't already worked around. Both halves
+        go through the ordinary verified machinery - sandboxed, static-checked, rolled back if it won't
+        hold - so a pass that happens while nobody is watching can't install anything a pass he watched
+        wouldn't have.
+        """
         self._emit("reflect", "Reflecting on my own performance...")
+        mended = self._mend_worst()
+        return mended if mended else self._close_a_gap()
+
+    def _mend_worst(self) -> str:
+        """Rewrite the evolved skill that has been failing most. "" when nothing is failing."""
         evolved = {s.name for s in self.registry.skills.values() if getattr(s, "origin", "") == "evolved"}
         if not evolved:
-            return "Reflection: no evolved skills yet - nothing to improve."
+            return ""
         try:
             lessons = self.learning.recent_lessons(limit=40, kinds=("skill_crashed", "build_failed"))
         except Exception:
@@ -738,17 +796,57 @@ class Jarvis:
             if m and m.group(1) in evolved:
                 tally[m.group(1)] = tally.get(m.group(1), 0) + 1
         if not tally:
-            return f"Reflection: {len(evolved)} evolved skill(s), no recent failures - all healthy."
+            return ""
         worst = max(tally, key=tally.get)
         skill = self.registry.get(worst)
         if skill is None:
-            return "Reflection: nothing actionable."
+            return ""
         self._emit("reflect", f"'{worst}' failed {tally[worst]}x recently - improving it.")
         outcome = self.evolution.improve(skill, reason=f"Recurring failures ({tally[worst]} recently); make it robust.")
         if outcome.kind == "skill":
             self.learning.add_lesson("reflected", f"Auto-improved '{worst}' after {tally[worst]} failures", worst)
             return f"Reflection: auto-improved '{worst}' (had {tally[worst]} recent failures)."
         return f"Reflection: tried to improve '{worst}' but couldn't ({outcome.detail or 'no better version'})."
+
+    def _close_a_gap(self) -> str:
+        """Build the thing he asked for and didn't get. Nothing is invented: see core/gaps.py."""
+        from . import gaps
+
+        if not self.settings.get("evolution.enabled", True):
+            return "Reflection: nothing failing, and evolution is off - no new capability to try."
+        try:
+            asked_before = self.memory.interactions()
+        except Exception:
+            asked_before = []
+        gap = gaps.worth_trying(asked_before)
+        if gap is None:
+            evolved = sum(1 for s in self.registry.skills.values() if getattr(s, "origin", "") == "evolved")
+            return (f"Reflection: {evolved} evolved skill(s), none failing, and nothing he has asked for "
+                    "that I still can't do.")
+        asked = gap["asked"]
+        self._emit("reflect", f"He asked {gap['times']}x for something I couldn't do - building it: {asked[:60]}")
+        # build_only: an unattended pass may give itself a new capability, but not use it on his machine.
+        try:
+            outcome = self.evolution.handle_missing(asked, build_only=True)
+        except Cancelled:
+            raise
+        except Blocked as exc:
+            gaps.note_attempt(asked, f"needed permission: {exc}")
+            return f"Reflection: '{asked[:50]}' needs something I'm not allowed to do unattended ({exc})."
+        except Exception as exc:
+            gaps.note_attempt(asked, f"went wrong: {exc}")
+            return f"Reflection: tried to build '{asked[:50]}' and it went wrong ({exc})."
+        if outcome.kind == "skill":
+            gaps.note_attempt(asked, f"built {outcome.skill.name}")
+            self.learning.add_lesson("reflected", f"Built '{outcome.skill.name}' for a request I had failed: {asked}",
+                                     outcome.skill.name)
+            return (f"Reflection: he asked {gap['times']}x for \"{asked[:50]}\" and I couldn't - "
+                    f"I can now, as '{outcome.skill.name}'.")
+        if outcome.kind == "answer":
+            gaps.note_attempt(asked, "needed no skill after all")
+            return f"Reflection: '{asked[:50]}' turned out to need answering, not building."
+        gaps.note_attempt(asked, f"failed: {outcome.detail}")
+        return f"Reflection: still can't build '{asked[:50]}' ({outcome.detail or 'no version verified'})."
 
     @staticmethod
     def _coerce_setting(setting: str, value):

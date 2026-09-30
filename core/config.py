@@ -149,6 +149,13 @@ DEFAULTS: dict[str, Any] = {
         # decide the next. This caps how many steps it may take before it must finish.
         "max_steps": 5,
     },
+    "soul": {
+        # Who JARVIS is lives in markdown files it rewrites itself (core/soul.py), not in a string in
+        # the source. The heartbeat is the quiet half-hourly pass that reads the journal back and keeps
+        # MEMORY.md current (core/heartbeat.py); it writes that one file and no other.
+        "heartbeat": True,
+        "heartbeat_minutes": 30,
+    },
     "self_edit": {
         # When JARVIS rewrites its own source, run the full test suite and roll back if it fails.
         # Turning this off removes the safety net - a broken self-edit could then stick.

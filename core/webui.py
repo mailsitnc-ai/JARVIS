@@ -322,8 +322,17 @@ class Desk:
             pass
         try:
             from core.agenda import AgendaStore
-            items = list(AgendaStore().all()) if hasattr(AgendaStore(), "all") else []
+            items = AgendaStore().list()      # was .all(), which has never existed: this read 0 forever
             out.append({"label": "Agenda", "value": f"{len(items)} standing task(s)"})
+        except Exception:
+            pass
+        try:
+            from core import soul
+
+            report = soul.status()
+            its_own = [f["file"] for f in report["files"] if not f["untouched"]]
+            out.append({"label": "Itself", "value": (", ".join(its_own) + " rewritten") if its_own
+                        else "as it shipped"})
         except Exception:
             pass
         if not out:
