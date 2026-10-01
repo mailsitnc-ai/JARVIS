@@ -65,6 +65,33 @@ def run(request, context):
     store.add(due, what, "timer" if is_timer else "reminder")
     if is_timer:
         return f"Timer set - I'll let you know {say_when(due, now)}."
-    return f"Very good, sir. I'll remind you to {what} {say_when(due, now)}." if not \
-        re.match(r"^(?:the|my|a|an)\b", what, re.I) else f"Very good, sir. I'll remind you about {what} " \
-        f"{say_when(due, now)}."
+    said = (f"Very good, sir. I'll remind you to {what} {say_when(due, now)}."
+            if not re.match(r"^(?:the|my|a|an)\b", what, re.I)
+            else f"Very good, sir. I'll remind you about {what} {say_when(due, now)}.")
+    return said + _also_on_your_phone(what, due, context)
+
+
+def _also_on_your_phone(what, due, context):
+    """File it in Apple Reminders as well, so it reaches the phone - the one thing Siri did better.
+
+    A sentence either way: it worked, or it did not and here is why. Quietly failing to reach his phone
+    is the worst of the three outcomes, because he would only find out by not being reminded.
+    """
+    from core.config import load_settings
+    from core import apple
+
+    actions = context.get("actions")
+    if actions is None or not apple.available():
+        return ""
+    try:
+        if not load_settings().get("apple.sync_reminders", True):
+            return ""
+    except Exception:
+        return ""
+    try:
+        answer = str(actions.apple_reminder(what, due))
+    except Exception as exc:
+        return f" (This Mac only - Apple Reminders wouldn't take it: {exc})"
+    if answer.startswith("Added to your Apple Reminders"):
+        return " It's in your Apple Reminders too, so it'll reach your phone."
+    return f" (This Mac only - {answer})"

@@ -935,6 +935,95 @@ class ActionBroker:
 
         return self._gated(req, do, f"Would write {len(raw)} bytes to {target}.")
 
+    # ---- the rails Siri runs on (core/apple.py) ------------------------------------------------
+    #
+    # Here rather than in the skills, so the permission question is asked in the one place it is always
+    # asked, and so a skill JARVIS writes for itself tomorrow can reach Reminders and Shortcuts without
+    # being taught how. Reading is gated by 'apple'; sending a message and placing a call are gated by
+    # their own sensitive capabilities, which autonomy deliberately does not blanket-allow.
+
+    def _apple(self, capability: str, summary: str, details: str, work, dry: str) -> str:
+        from . import apple
+
+        if not apple.available():
+            return "That's a Mac thing, sir, and this isn't one."
+        req = ActionRequest(capability, summary, details=details)
+
+        def do():
+            ok, said = work()
+            return said if isinstance(said, str) else str(said)
+
+        return self._gated(req, do, dry)
+
+    def apple_reminder(self, text: str, when=None, list_name: str = "") -> str:
+        """Put a reminder where Siri would put it - so it arrives on his phone, not just this Mac."""
+        from . import apple
+
+        stamp = f" for {when:%a %d %b %H:%M}" if when is not None else ""
+        return self._apple("apple", f"Add a reminder: {text}", f"Apple Reminders{stamp}",
+                           lambda: apple.add_reminder(text, when, list_name),
+                           f"Would add \u201c{text}\u201d to your Apple Reminders{stamp}.")
+
+    def apple_reminders_open(self) -> list:
+        from . import apple
+
+        if not apple.available():
+            return []
+        req = ActionRequest("apple", "Read your Apple Reminders", details="reminders not yet done")
+        out = self._gated(req, lambda: apple.reminders_open()[1], [])
+        return out if isinstance(out, list) else []
+
+    def apple_reminder_done(self, text: str) -> str:
+        from . import apple
+
+        return self._apple("apple", f"Tick off the reminder: {text}", "Apple Reminders",
+                           lambda: apple.complete_reminder(text),
+                           f"Would tick off \u201c{text}\u201d in your Apple Reminders.")
+
+    def apple_events(self, days: int = 1) -> list:
+        from . import apple
+
+        if not apple.available():
+            return []
+        req = ActionRequest("apple", f"Read your calendar for the next {days} day(s)", details="Calendar")
+        out = self._gated(req, lambda: apple.events(days)[1], [])
+        return out if isinstance(out, list) else []
+
+    def apple_event(self, title: str, start, minutes: int = 60, calendar: str = "") -> str:
+        from . import apple
+
+        return self._apple("apple", f"Put {title} in your calendar", f"{start:%a %d %b %H:%M}",
+                           lambda: apple.add_event(title, start, minutes, calendar),
+                           f"Would put \u201c{title}\u201d in your calendar at {start:%a %d %b %H:%M}.")
+
+    def imessage(self, to: str, body: str) -> str:
+        """Text someone on iMessage. Sensitive: this asks every time, autonomy or not."""
+        from . import apple
+
+        return self._apple("message_send", f"Send an iMessage to {to}", body[:300],
+                           lambda: apple.send_imessage(to, body),
+                           f"Would send \u201c{body[:60]}\u201d to {to} on iMessage.")
+
+    def place_call(self, number: str) -> str:
+        from . import apple
+
+        return self._apple("call", f"Ring {number}", "through your iPhone",
+                           lambda: apple.place_call(number), f"Would ring {number}.")
+
+    def music(self, action: str, query: str = "") -> str:
+        from . import apple
+
+        what = f"{action} {query}".strip()
+        return self._apple("apple", f"Music: {what}", "Apple Music",
+                           lambda: apple.music(action, query), f"Would {what} in Apple Music.")
+
+    def run_shortcut(self, name: str, text: str = "") -> str:
+        """Run one of his Shortcuts - which is how JARVIS reaches HomeKit, Find My and the rest."""
+        from . import apple
+
+        return self._apple("apple", f"Run the Shortcut \u201c{name}\u201d", text[:200] or "no input",
+                           lambda: apple.run_shortcut(name, text), f"Would run the Shortcut \u201c{name}\u201d.")
+
     def organize_dir(self, path: str) -> str:
         """Sort the loose files in a folder into subfolders by type (Images, Documents, ...). Gated by write_files."""
         target = Path(path).expanduser()

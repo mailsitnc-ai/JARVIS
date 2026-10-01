@@ -164,6 +164,13 @@ DEFAULTS: dict[str, Any] = {
         # decide the next. This caps how many steps it may take before it must finish.
         "max_steps": 5,
     },
+    "apple": {
+        # A reminder JARVIS sets lives in its own file and dies on this Mac. Apple's reminders arrive on
+        # your phone and your watch, which is the whole reason people ask Siri for one. So a reminder
+        # with a time on it is filed in both: JARVIS still speaks it here, and Apple still nudges you
+        # wherever you are. Timers stay local - a 25-minute countdown does not belong in Reminders.
+        "sync_reminders": True,
+    },
     "soul": {
         # Who JARVIS is lives in markdown files it rewrites itself (core/soul.py), not in a string in
         # the source. The heartbeat is the quiet half-hourly pass that reads the journal back and keeps
