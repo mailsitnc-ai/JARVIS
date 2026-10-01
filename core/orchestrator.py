@@ -925,7 +925,8 @@ class Jarvis:
             recalled = []
         broker = ActionBroker(dry_run=False, permissions=self.permissions, confirm=self.confirm, emit=self._emit,
                               state_dir=self._state_dir, browser=self.settings.get("window.browser", "chrome"),
-                              browser_port=int(self.settings.get("window.debug_port", 9222)))
+                              browser_port=int(self.settings.get("window.debug_port", 9222)),
+                              request=request)
         context = {"dry_run": False, "llm": ask_llm, "memory": recalled, "platform": platform_key(),
                    "emit": self._emit, "root": str(ROOT), "actions": broker, "permissions": self.permissions,
                    "run": lambda sub: self._subrun(sub, depth), "skills": sorted(self.registry.skills),

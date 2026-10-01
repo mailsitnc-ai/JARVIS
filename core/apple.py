@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime as _dt
 import re
 import subprocess
+import sys
 
 # Which app each kind of work talks to, for the permission message when macOS refuses.
 APPS = {"reminders": "Reminders", "calendar": "Calendar", "messages": "Messages", "music": "Music"}
@@ -32,9 +33,9 @@ TIMEOUT = 25.0
 
 
 def available() -> bool:
-    from .oslayer import IS_MAC
-
-    return bool(IS_MAC)
+    """macOS only. Asked directly rather than through oslayer, because this module is loaded by path
+    inside the sandbox, where a relative import has no package to be relative to."""
+    return sys.platform == "darwin"
 
 
 # ---- talking to AppleScript ---------------------------------------------------------------------

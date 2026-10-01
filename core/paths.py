@@ -54,3 +54,41 @@ def expand(raw) -> Path:
     """A real Path, with ~ and $HOME resolved, whatever slashes were used to write it."""
     text = str(raw or "").strip().strip("\"'")
     return Path(os.path.expandvars(os.path.expanduser(text)))
+
+
+# ---- where a file the user asked for should actually land ---------------------------------------
+
+# The folders people name out loud, and what they are called on disk.
+FOLDERS = {
+    "desktop": "Desktop", "documents": "Documents", "docs": "Documents", "downloads": "Downloads",
+    "pictures": "Pictures", "photos": "Pictures", "music": "Music", "movies": "Movies",
+    "videos": "Movies", "home": "",
+}
+_NAMED = re.compile(r"\b(?:on|in|to|into|onto|at)\s+(?:my\s+|the\s+)?(" + "|".join(FOLDERS) + r")\b",
+                    re.IGNORECASE)
+
+
+def folder_in(request: str):
+    """The folder the user named out loud, as a Path - or None if they named none."""
+    found = _NAMED.search(str(request or ""))
+    if not found:
+        return None
+    return Path.home() / FOLDERS[found.group(1).lower()]
+
+
+def save_target(path, request: str = ""):
+    """Where to actually write something, given what the skill asked for and what the user said.
+
+    A bare "soda_can.png" is written relative to wherever JARVIS happens to be running, which is its own
+    source folder - so a picture the user asked for on their Desktop silently appears inside the
+    repository and they are told it was saved. It was. Just not anywhere they will ever look.
+
+    An absolute path is always obeyed; the user is allowed to mean it. Otherwise the folder they named
+    wins, and failing that the Desktop, because somewhere visible beats somewhere tidy.
+    """
+    target = Path(str(path)).expanduser()
+    if target.is_absolute():
+        return target
+    named = folder_in(request)
+    base = named if named is not None else (Path.home() / "Desktop")
+    return base / target

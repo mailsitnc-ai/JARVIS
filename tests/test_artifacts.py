@@ -302,6 +302,26 @@ class SandboxBrokerTests(unittest.TestCase):
         self.assertIn("Would write", broker.write_bytes("ok.png", module.TINY_PNG))
         self.assertIn("not a PNG image", broker.write_bytes("bad.png", b"plain words"))
 
+    def test_no_bare_relative_import_runs_inside_a_broker_method(self):
+        """The mistake, twice: `from . import x` inside a method. Harmless until the sandbox loads this
+        file by path - then it raises at call time, inside a candidate skill that did nothing wrong.
+
+        A relative import in a function is allowed only inside a try, where a by-path fallback can
+        catch it. Checked with ast rather than by reading lines, so indentation can't fool it."""
+        import ast
+
+        tree = ast.parse((ROOT / "core" / "actions.py").read_text())
+        guarded = {id(node) for parent in ast.walk(tree) if isinstance(parent, ast.Try)
+                   for node in ast.walk(parent) if isinstance(node, ast.ImportFrom)}
+        naked = []
+        for func in ast.walk(tree):
+            if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(func):
+                if isinstance(node, ast.ImportFrom) and node.level and id(node) not in guarded:
+                    naked.append(f"line {node.lineno}: from {'.' * node.level}{node.module or ''} import ...")
+        self.assertEqual(naked, [], "import these at module level, or guard them with a try")
+
 
 class BytesTests(IsolatedCase):
     """Until there was a binary door, every door out of JARVIS was a text door."""

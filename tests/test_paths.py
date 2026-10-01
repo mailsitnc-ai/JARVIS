@@ -61,5 +61,54 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(paths.expand(" '/tmp/a' "), Path("/tmp/a"))
 
 
+class SaveTargetTests(unittest.TestCase):
+    """Where a file the user asked for actually lands."""
+
+    def test_a_folder_he_names_is_the_folder_it_goes_in(self):
+        self.assertEqual(paths.save_target("soda_can.png", "put it on my desktop"),
+                         Path.home() / "Desktop" / "soda_can.png")
+        self.assertEqual(paths.save_target("notes.txt", "save it in my documents"),
+                         Path.home() / "Documents" / "notes.txt")
+
+    def test_a_bare_name_goes_somewhere_visible_not_into_the_source_tree(self):
+        """This is the bug: "soda_can.png" was written relative to wherever JARVIS was running - its own
+        repository - and the reply said it had been saved. It had been. Just not anywhere he'd look."""
+        landed = paths.save_target("soda_can.png", "make me a soda can image")
+        self.assertEqual(landed, Path.home() / "Desktop" / "soda_can.png")
+        self.assertNotIn("JARVIS/soda_can.png", str(landed))
+
+    def test_an_absolute_path_is_always_obeyed(self):
+        """He is allowed to mean it."""
+        self.assertEqual(paths.save_target("/tmp/explicit.png", "put it on my desktop"),
+                         Path("/tmp/explicit.png"))
+
+    def test_a_tilde_path_is_expanded_not_treated_as_relative(self):
+        self.assertEqual(paths.save_target("~/Pictures/y.png", ""), Path.home() / "Pictures" / "y.png")
+
+    def test_the_folder_words_people_actually_use(self):
+        for said, folder in (("on my desktop", "Desktop"), ("in my downloads", "Downloads"),
+                             ("to my pictures", "Pictures"), ("in my photos", "Pictures"),
+                             ("in my docs", "Documents")):
+            self.assertEqual(paths.folder_in(f"save it {said}"), Path.home() / folder, said)
+
+    def test_no_folder_named_means_none_found(self):
+        self.assertIsNone(paths.folder_in("make me a soda can image"))
+
+
+class BrokerSaveTests(unittest.TestCase):
+    def test_the_broker_puts_a_bare_name_where_he_said(self):
+        from core.actions import ActionBroker
+
+        broker = ActionBroker(dry_run=True, request="save it in my documents")
+        self.assertIn(str(Path.home() / "Documents" / "notes.txt"),
+                      broker.write_file("notes.txt", "hello"))
+
+    def test_a_broker_told_nothing_still_avoids_the_source_tree(self):
+        from core.actions import ActionBroker
+
+        broker = ActionBroker(dry_run=True)
+        self.assertIn(str(Path.home() / "Desktop"), broker.write_file("notes.txt", "hello"))
+
+
 if __name__ == "__main__":
     unittest.main()

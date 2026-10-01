@@ -69,6 +69,10 @@ Follow this contract exactly:
     context["actions"].screenshot()            capture the screen; returns the saved path
     context["actions"].read_file(path)         return a file's text
     context["actions"].write_file(path, text)  create or overwrite a text file
+  Where a file goes: if the user names a place ("on my desktop", "in my documents"), save THERE - build
+  the path with pathlib (Path.home() / "Desktop" / name). A bare "thing.png" with no folder is written
+  wherever JARVIS happens to be running, which is its own source folder, and the user is told it was
+  saved while it sits somewhere they will never look.
     context["actions"].write_bytes(path, data) write raw bytes - a picture, a sound, a PDF
     context["actions"].list_dir(path)          list a folder
     context["actions"].run_command(["prog","arg"])  run a program; returns its output

@@ -251,17 +251,25 @@ def _normalize_decision(value) -> str:
 
 
 # The sandbox harness loads this file BY PATH, as a standalone module with no package around it, so a
-# relative import inside a method raises "attempted relative import with no known parent package" at
-# call time - and the candidate skill gets blamed for it. Import once, tolerantly, here.
-try:
-    from . import artifacts
-except ImportError:                                  # loaded by path: no package to be relative to
-    import importlib.util as _importlib_util
+# relative import ANYWHERE in here - including inside a method, where it runs at call time - raises
+# "attempted relative import with no known parent package", and the candidate skill gets blamed for an
+# error it did not cause. Everything core/ this module needs is imported once, tolerantly, right here.
+# (I made this mistake twice: once with artifacts, then again with paths an hour after fixing it.)
+def _sibling(name):
+    import importlib.util as _util
 
-    _spec = _importlib_util.spec_from_file_location(
-        "jarvis_artifacts", Path(__file__).resolve().parent / "artifacts.py")
-    artifacts = _importlib_util.module_from_spec(_spec)
-    _spec.loader.exec_module(artifacts)
+    spec = _util.spec_from_file_location(f"jarvis_{name}", Path(__file__).resolve().parent / f"{name}.py")
+    module = _util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    from . import apple, artifacts, paths
+except ImportError:                                  # loaded by path: no package to be relative to
+    apple = _sibling("apple")
+    artifacts = _sibling("artifacts")
+    paths = _sibling("paths")
 
 
 BIG_DOWNLOAD = 12 * 1024 * 1024   # a picture or a sound, not a film
@@ -274,8 +282,9 @@ TINY_PNG = bytes.fromhex(
 
 class ActionBroker:
     def __init__(self, *, dry_run=False, permissions=None, confirm=None, emit=None, pictures_dir=None,
-                 state_dir=None, browser=None, browser_port=9222, browser_profile=None):
+                 state_dir=None, browser=None, browser_port=9222, browser_profile=None, request=""):
         self.written: list[Path] = []   # every file this broker wrote, in order
+        self.request = str(request or "")   # what was asked, so a relative save lands where he said
         self.dry_run = dry_run
         self.permissions = permissions
         self.confirm = confirm           # callable(ActionRequest) -> "once" | "always" | "deny" | bool
@@ -897,7 +906,7 @@ class ActionBroker:
         return self._gated(req, do, "[folder listing unavailable during verification]")
 
     def write_file(self, path: str, text: str) -> str:
-        target = Path(path).expanduser()
+        target = self._save_target(path)
         # A .png that is a sentence is not a .png. Checked here, before the write and before the
         # permission prompt, because this is the one door every skill writes through - including the
         # ones that do not exist yet.
@@ -920,7 +929,7 @@ class ActionBroker:
         Checked against the name first, exactly as write_file is: bytes that are not a PNG do not become
         a .png here either, and the message says so in terms the next draft can act on.
         """
-        target = Path(path).expanduser()
+        target = self._save_target(path)
         raw = bytes(data) if not isinstance(data, (bytes, bytearray)) else bytes(data)
         wrong = artifacts.why_wrong(raw, target)
         if wrong:
@@ -942,9 +951,16 @@ class ActionBroker:
     # being taught how. Reading is gated by 'apple'; sending a message and placing a call are gated by
     # their own sensitive capabilities, which autonomy deliberately does not blanket-allow.
 
-    def _apple(self, capability: str, summary: str, details: str, work, dry: str) -> str:
-        from . import apple
+    def _save_target(self, path: str) -> Path:
+        """Where a write actually goes. A bare name is the dangerous case.
 
+        "soda_can.png" with no folder on it lands wherever JARVIS happens to be running - which is its
+        own source directory. A picture asked for "on my desktop" appeared inside the repository and the
+        reply said it had been saved. It had been. Just not anywhere he would ever look.
+        """
+        return paths.save_target(path, self.request)
+
+    def _apple(self, capability: str, summary: str, details: str, work, dry: str) -> str:
         if not apple.available():
             return "That's a Mac thing, sir, and this isn't one."
         req = ActionRequest(capability, summary, details=details)
@@ -957,16 +973,12 @@ class ActionBroker:
 
     def apple_reminder(self, text: str, when=None, list_name: str = "") -> str:
         """Put a reminder where Siri would put it - so it arrives on his phone, not just this Mac."""
-        from . import apple
-
         stamp = f" for {when:%a %d %b %H:%M}" if when is not None else ""
         return self._apple("apple", f"Add a reminder: {text}", f"Apple Reminders{stamp}",
                            lambda: apple.add_reminder(text, when, list_name),
                            f"Would add \u201c{text}\u201d to your Apple Reminders{stamp}.")
 
     def apple_reminders_open(self) -> list:
-        from . import apple
-
         if not apple.available():
             return []
         req = ActionRequest("apple", "Read your Apple Reminders", details="reminders not yet done")
@@ -974,15 +986,11 @@ class ActionBroker:
         return out if isinstance(out, list) else []
 
     def apple_reminder_done(self, text: str) -> str:
-        from . import apple
-
         return self._apple("apple", f"Tick off the reminder: {text}", "Apple Reminders",
                            lambda: apple.complete_reminder(text),
                            f"Would tick off \u201c{text}\u201d in your Apple Reminders.")
 
     def apple_events(self, days: int = 1) -> list:
-        from . import apple
-
         if not apple.available():
             return []
         req = ActionRequest("apple", f"Read your calendar for the next {days} day(s)", details="Calendar")
@@ -990,37 +998,27 @@ class ActionBroker:
         return out if isinstance(out, list) else []
 
     def apple_event(self, title: str, start, minutes: int = 60, calendar: str = "") -> str:
-        from . import apple
-
         return self._apple("apple", f"Put {title} in your calendar", f"{start:%a %d %b %H:%M}",
                            lambda: apple.add_event(title, start, minutes, calendar),
                            f"Would put \u201c{title}\u201d in your calendar at {start:%a %d %b %H:%M}.")
 
     def imessage(self, to: str, body: str) -> str:
         """Text someone on iMessage. Sensitive: this asks every time, autonomy or not."""
-        from . import apple
-
         return self._apple("message_send", f"Send an iMessage to {to}", body[:300],
                            lambda: apple.send_imessage(to, body),
                            f"Would send \u201c{body[:60]}\u201d to {to} on iMessage.")
 
     def place_call(self, number: str) -> str:
-        from . import apple
-
         return self._apple("call", f"Ring {number}", "through your iPhone",
                            lambda: apple.place_call(number), f"Would ring {number}.")
 
     def music(self, action: str, query: str = "") -> str:
-        from . import apple
-
         what = f"{action} {query}".strip()
         return self._apple("apple", f"Music: {what}", "Apple Music",
                            lambda: apple.music(action, query), f"Would {what} in Apple Music.")
 
     def run_shortcut(self, name: str, text: str = "") -> str:
         """Run one of his Shortcuts - which is how JARVIS reaches HomeKit, Find My and the rest."""
-        from . import apple
-
         return self._apple("apple", f"Run the Shortcut \u201c{name}\u201d", text[:200] or "no input",
                            lambda: apple.run_shortcut(name, text), f"Would run the Shortcut \u201c{name}\u201d.")
 
