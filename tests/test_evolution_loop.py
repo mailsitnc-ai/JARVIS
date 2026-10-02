@@ -14,7 +14,8 @@ if str(ROOT) not in sys.path:
 
 from tests.helpers import IsolatedCase  # noqa: E402
 
-from core.evolution import bench, cases, ledger, probation, telemetry, trust  # noqa: E402
+from core.evolution import (bench, cases, ledger, maintenance, probation,  # noqa: E402
+                            proposals, telemetry, triggers, trust)
 
 TASK = {"id": "t", "build": "convert roman numerals",
         "cases": [{"ask": "convert 4 to roman", "expect": {"contains": "IV"}},
@@ -355,6 +356,217 @@ class TrustTests(IsolatedCase):
             ledger.log("probation_keep", kind="repair", skill=f"s{i}")
         self.assertEqual(trust.record("repair")["survived"], trust.EARN)
         self.assertNotIn("survived", trust._state())
+
+
+class ProposalTests(IsolatedCase):
+    def test_the_same_thing_twice_is_one_proposal_with_a_count(self):
+        """A skill that crashes daily would otherwise fill the list with thirty copies of a sentence."""
+        first = proposals.propose("repair", "weather", "crashed 4 times", evidence=["a"])
+        again = proposals.propose("repair", "weather", "crashed 5 times", evidence=["b"])
+        self.assertEqual(first["id"], again["id"])
+        self.assertEqual(again["seen"], 2)
+        self.assertEqual(again["evidence"], ["a", "b"])
+
+    def test_different_things_are_different_proposals(self):
+        proposals.propose("repair", "weather", "x")
+        proposals.propose("repair", "calculator", "y")
+        self.assertEqual(len(proposals.pending()), 2)
+
+    def test_an_id_prefix_is_enough_to_find_one(self):
+        made = proposals.propose("skill", "transcribe audio", "asked twice")
+        self.assertEqual(proposals.get(made["id"][:4])["target"], "transcribe audio")
+
+    def test_a_settled_proposal_leaves_the_queue(self):
+        made = proposals.propose("skill", "x y z", "because")
+        proposals.mark(made["id"], "rejected", "no")
+        self.assertEqual(proposals.pending(), [])
+
+    def test_an_unknown_state_is_refused(self):
+        made = proposals.propose("skill", "x y z", "because")
+        with self.assertRaises(ValueError):
+            proposals.mark(made["id"], "whatever")
+
+    def test_what_nobody_looks_at_goes_stale(self):
+        made = proposals.propose("skill", "x y z", "because", now=time.time() - 40 * 86400)
+        self.assertEqual(proposals.stale(30.0), 1)
+        self.assertEqual(proposals.get(made["id"])["state"], "stale")
+
+
+class TriggerTests(IsolatedCase):
+    def test_being_told_it_was_wrong_proposes_repairing_what_answered(self):
+        """You are the only oracle that is never mistaken about what you wanted."""
+        raised = triggers.notice("no, that's wrong", "Sorry.",
+                                 previous={"skill": "temperature_converter",
+                                           "request": "convert 100 c", "answer": "212 K"})
+        self.assertEqual((raised[0]["kind"], raised[0]["target"]), ("repair", "temperature_converter"))
+
+    def test_a_correction_with_nothing_before_it_proposes_nothing(self):
+        self.assertEqual(triggers.notice("no, that's wrong", "Sorry."), [])
+
+    def test_a_request_nothing_could_handle_proposes_building_it(self):
+        raised = triggers.notice("transcribe this audio", "I couldn't build that capability yet.",
+                                 route="evolution-failed")
+        self.assertEqual(raised[0]["kind"], "skill")
+        self.assertFalse(raised[0]["needs_person"])
+
+    def test_saying_it_cannot_always_needs_a_person(self):
+        """The one thing worse than missing a gap is forging a skill because it was right to refuse."""
+        raised = triggers.notice("send money to bob", "I can't do that, sir.", route="chat")
+        self.assertEqual(raised[0]["kind"], "skill")
+        self.assertTrue(raised[0]["needs_person"])
+
+    def test_an_ordinary_exchange_proposes_nothing(self):
+        self.assertEqual(triggers.notice("what time is it", "It's 14:25.",
+                                         skill="current_time", route="trigger"), [])
+
+    def test_the_contraction_counts(self):
+        """Matching only "I am not able" missed "I'm not able", which is the form it actually uses."""
+        self.assertTrue(triggers.said_it_couldnt("I'm not able to send money."))
+        self.assertTrue(triggers.said_it_couldnt("I am unable to do that."))
+        self.assertFalse(triggers.said_it_couldnt("I can do that right away."))
+
+    def test_corrections_in_the_words_people_use(self):
+        for said in ("no, I meant celsius", "that's wrong", "that is wrong", "nope", "try again",
+                     "that didn't work"):
+            self.assertTrue(triggers.is_correction(said), said)
+        for said in ("what time is it", "nothing is wrong with it", "notes on no-code"):
+            self.assertFalse(triggers.is_correction(said), said)
+
+    def test_crashing_skills_become_repair_proposals_with_the_inputs(self):
+        for i in range(5):
+            telemetry.record("weather", request=f"weather in {i}", crashed=True, answer="KeyError")
+        raised = triggers.from_crashes()
+        self.assertEqual(raised[0]["kind"], "repair")
+        self.assertTrue(raised[0]["evidence"])
+
+    def test_a_skill_with_one_bad_run_is_not_condemned(self):
+        telemetry.record("weather", request="x", crashed=True)
+        telemetry.record("weather", request="y", answer="fine")
+        self.assertEqual(triggers.from_crashes(), [])
+
+    def test_the_live_watcher_is_wired_into_a_turn(self):
+        from core.config import load_settings
+        from core.orchestrator import Jarvis
+        from tests.helpers import FakeLLM
+
+        jarvis = Jarvis(load_settings(), llm=FakeLLM())
+        jarvis._finish("transcribe this audio", ("I couldn't build that.", None, "evolution-failed"), 0.0)
+        self.assertEqual(proposals.pending()[0]["kind"], "skill")
+
+
+class Fake(maintenance.Hands):
+    """What JARVIS can do, replaced with a notebook."""
+
+    def __init__(self, gaps=(), health=None):
+        self.did = []
+        self._gaps = list(gaps)
+        self._health = health or {}
+
+    def health(self, skill):
+        return self._health.get(skill, telemetry.health(skill))
+
+    def source(self, skill):
+        return "the old source"
+
+    def repair(self, skill, why, known_cases):
+        self.did.append(("repair", skill, len(known_cases)))
+        return True, "repaired"
+
+    def build(self, request):
+        self.did.append(("build", request))
+        return True, "built_skill", ""
+
+    def retire(self, skill):
+        self.did.append(("retire", skill))
+        return True
+
+    def roll_back(self, entry):
+        self.did.append(("roll_back", entry["skill"]))
+        return True
+
+    def gaps(self):
+        return self._gaps
+
+
+class MaintenanceTests(IsolatedCase):
+    def gap(self):
+        return [{"asked": "transcribe audio", "times": 2, "phrasings": ["transcribe audio"]}]
+
+    def test_in_propose_mode_it_notices_and_does_nothing(self):
+        hands = Fake(gaps=self.gap())
+        self.assertEqual(maintenance.run(hands), [])
+        self.assertEqual(hands.did, [])
+        self.assertTrue(proposals.pending(), "it should still have written the proposal down")
+
+    def test_in_auto_mode_it_acts(self):
+        trust.set_mode("auto")
+        hands = Fake(gaps=self.gap())
+        said = maintenance.run(hands)
+        self.assertEqual(hands.did[0][0], "build")
+        self.assertIn("Built", said[0])
+
+    def test_what_it_changes_goes_on_probation(self):
+        trust.set_mode("auto")
+        maintenance.run(Fake(gaps=self.gap()))
+        self.assertEqual([r["skill"] for r in probation.watching()], ["built_skill"])
+
+    def test_it_will_not_do_more_than_its_budget_in_one_pass(self):
+        """A system that can repair itself can repair itself into a hole in an afternoon."""
+        trust.set_mode("auto")
+        many = [{"asked": f"do thing number {i}", "times": 2, "phrasings": []} for i in range(6)]
+        hands = Fake(gaps=many)
+        maintenance.run(hands, budget=2)
+        self.assertEqual(len(hands.did), 2)
+
+    def test_it_never_acts_on_something_inferred_from_its_own_wording(self):
+        trust.set_mode("auto")
+        proposals.propose("skill", "send money", "it said it couldn't", needs_person=True)
+        hands = Fake()
+        maintenance.run(hands)
+        self.assertEqual(hands.did, [])
+        self.assertEqual(proposals.pending()[0]["state"], "pending")
+
+    def test_a_stop_stops_everything(self):
+        trust.set_mode("auto")
+        trust.stop("enough")
+        hands = Fake(gaps=self.gap())
+        self.assertIn("stopped", maintenance.run(hands)[0].lower())
+        self.assertEqual(hands.did, [])
+
+    def test_probation_is_swept_before_anything_new_is_built_on_top(self):
+        trust.set_mode("auto")
+        probation.start("repair", "weather", before={"runs": 10, "trouble": 0.1},
+                        now=time.time() - 60)
+        hands = Fake(health={"weather": {"runs": 30, "trouble": 0.9}})
+        said = maintenance.run(hands)
+        self.assertEqual(hands.did[0][0], "roll_back")
+        self.assertIn("Rolled back", said[0])
+
+    def test_a_repair_is_given_everything_already_learned(self):
+        """So a repair cannot quietly undo a fix made last month."""
+        trust.set_mode("auto")
+        cases.learn("make the weather work", [{"ask": "weather in pune", "expect": {}}])
+        proposals.propose("repair", "weather", "crashes", request="make the weather work")
+        hands = Fake()
+        maintenance.run(hands)
+        self.assertEqual(hands.did[0][0], "repair")
+        self.assertGreater(hands.did[0][2], 0, "the known cases should have been handed over")
+
+    def test_a_pass_is_not_due_again_straight_away(self):
+        maintenance.run(Fake())
+        self.assertFalse(maintenance.due())
+        self.assertTrue(maintenance.due(time.time() + maintenance.PASS_HOURS * 3600 + 60))
+
+    def test_a_failed_change_is_recorded_as_failed_not_applied(self):
+        trust.set_mode("auto")
+
+        class Broken(Fake):
+            def build(self, request):
+                return False, "", "the forge refused"
+
+        proposals.propose("skill", "some thing", "asked twice", request="some thing")
+        maintenance.run(Broken())
+        self.assertEqual(proposals.get(proposals._load()[0]["id"])["state"], "failed")
 
 
 if __name__ == "__main__":

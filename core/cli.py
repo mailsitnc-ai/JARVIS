@@ -600,7 +600,7 @@ def cmd_evolution(args) -> int:
     """The closed loop: what it has measured, what it has changed, and how far it is trusted."""
     import time as _time
 
-    from .evolution import bench, cases, ledger, probation, telemetry, trust
+    from .evolution import bench, cases, ledger, probation, proposals, telemetry, trust
 
     action = (args.action or "status").lower()
     rest = list(args.rest or [])
@@ -672,6 +672,50 @@ def cmd_evolution(args) -> int:
             print(f"  {when(entry['at'])}  {entry['event']:<22} "
                   + ", ".join(f"{k}={str(v)[:40]}" for k, v in list(extra.items())[:4]))
         return 0
+    if action == "list":
+        waiting = proposals.pending()
+        if not waiting:
+            print("Nothing proposed. It raises these by itself when something crashes, when nothing "
+                  "could handle a request, or when you tell it an answer was wrong.")
+            return 0
+        for row in waiting:
+            mark = "needs you" if row["needs_person"] else "can self-apply"
+            print(f"  {row['id']}  {row['kind']:<11} {row['target'][:38]:<40} [{mark}]")
+            print(f"            {row['why'][:88]}" + (f"  (x{row['seen']})" if row["seen"] > 1 else ""))
+            for piece in row["evidence"][:2]:
+                print(f"            - {str(piece)[:84]}")
+        print("\n  jarvis evolution approve <id>   |   reject <id>")
+        return 0
+    if action in ("approve", "reject"):
+        if not rest:
+            print(f"Which one? jarvis evolution {action} <id>   (jarvis evolution list)")
+            return 1
+        item = proposals.get(rest[0])
+        if item is None:
+            print("No proposal with that id.")
+            return 1
+        if action == "reject":
+            proposals.mark(item["id"], "rejected", " ".join(rest[1:]) or "you said no")
+            print(f"Rejected: {item['kind']} {item['target'][:50]}")
+            return 0
+        from .evolution import hands as hands_mod
+        from .evolution import maintenance
+        from .orchestrator import Jarvis
+
+        jarvis = Jarvis(on_event=_print_event, confirm=_terminal_confirm)
+        done, detail = maintenance._carry_out(hands_mod.Hands(jarvis), item)
+        proposals.mark(item["id"], "applied" if done else "failed", detail)
+        print(detail)
+        return 0 if done else 1
+    if action in ("maintain", "run"):
+        from .evolution import hands as hands_mod
+        from .evolution import maintenance
+        from .orchestrator import Jarvis
+
+        jarvis = Jarvis(on_event=_print_event, confirm=_terminal_confirm)
+        lines = maintenance.run(hands_mod.Hands(jarvis))
+        print("\n".join(f"  {line}" for line in lines) if lines else "  Nothing needed doing.")
+        return 0
     if action in ("benchmark", "bench"):
         from .config import load_settings
         from .llm_router import LLMRouter
@@ -707,6 +751,11 @@ def cmd_evolution(args) -> int:
         print("Benchmark: never run - jarvis evolution benchmark --save")
     trusted = [r["kind"] for r in trust.summary() if r["trusted"]]
     print(f"Trusted to act on its own: {', '.join(trusted) if trusted else 'nothing yet'}")
+    waiting = proposals.pending()
+    if waiting:
+        needs_you = sum(1 for r in waiting if r["needs_person"])
+        print(f"Proposed: {len(waiting)}" + (f" ({needs_you} need you)" if needs_you else "")
+              + "   - jarvis evolution list")
     watching = probation.watching()
     print(f"On probation: {len(watching)}" + (f" ({', '.join(r['skill'] for r in watching[:4])})" if watching else ""))
     rough = telemetry.worst(3)
@@ -1320,8 +1369,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     evo = sub.add_parser("evolution", help="the self-improvement loop: measure, change, keep or roll back")
     evo.add_argument("action", nargs="?", default="status",
-                     help="status | benchmark [--save] | trust | mode <m> | patches on|off | "
-                          "telemetry | probation | cases | ledger [n] | stop | resume")
+                     help="status | list | approve <id> | reject <id> | maintain | benchmark [--save] | "
+                          "trust | mode <m> | patches on|off | telemetry | probation | cases | "
+                          "ledger [n] | stop | resume")
     evo.add_argument("rest", nargs="*")
     evo.set_defaults(func=cmd_evolution)
 

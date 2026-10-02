@@ -183,6 +183,7 @@ class Jarvis:
         from .agenda import AgendaStore
         self.agenda = AgendaStore()    # JARVIS's own to-do list, worked by the daemon's scheduler
         self._mis_routed = None                # a skill's "that isn't what I'm for", kept as a last resort
+        self._last_turn: dict | None = None    # so "no, that's wrong" can be pinned on what answered
         self._lock = threading.Lock()          # serializes the quick decision phase
         self._evolve_lock = threading.Lock()   # one background build at a time
 
@@ -366,6 +367,7 @@ class Jarvis:
     def _finish(self, request: str, outcome: tuple, started: float) -> Reply:
         text, skill_name, route = outcome
         reply = Reply(text, skill_name, route, self.llm.last_provider, time.monotonic() - started)
+        self._watch_turn(request, text, skill_name, route)
         self.history.append(("you", request))
         self.history.append(("jarvis", text))
         try:
@@ -941,6 +943,21 @@ class Jarvis:
             except (ImportError, OSError, ValueError):
                 pass
         return context
+
+    def _watch_turn(self, request: str, answer: str, skill: str | None, route: str) -> None:
+        """Let the evolution loop see one exchange go by.
+
+        Three regexes and nothing else - this runs on every single turn, and a loop that taxes every
+        request in order to watch for rare events is a loop that gets switched off.
+        """
+        try:
+            from .evolution import triggers
+
+            triggers.notice(request, answer, skill=skill or "", route=route,
+                            previous=getattr(self, "_last_turn", None))
+        except Exception:
+            pass        # noticing must never be the thing that breaks a reply
+        self._last_turn = {"request": request, "answer": answer, "skill": skill or ""}
 
     @staticmethod
     def _note_run(skill, request: str, *, crashed: bool = False, answer: str = "",

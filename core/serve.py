@@ -477,9 +477,10 @@ class Headless:
     def initiative(self) -> None:
         """The two loops that make JARVIS something with a life of its own rather than a prompt with hands.
 
-        The agenda is its to-do list - scheduled tasks and the six-hourly self-review. The heartbeat reads
-        the journal back and keeps what it knows about him current. Both are started whether or not a screen
-        is open: remembering him shouldn't depend on a window being up.
+        The agenda is its to-do list - scheduled tasks and the six-hourly self-review. The evolution pass
+        notices what is failing and either fixes it or asks. The heartbeat reads the journal back and keeps
+        what it knows about him current. All three start whether or not a screen is open: remembering him
+        shouldn't depend on a window being up.
         """
         try:
             from core import agenda
@@ -487,6 +488,13 @@ class Headless:
             agenda.start(self.jarvis, emit=lambda text: _push("event", text=f"\U0001f4cb {text}"))
         except Exception as exc:
             log.warning("agenda unavailable: %s", exc)
+        try:
+            from core.evolution import maintenance
+
+            maintenance.start(self.jarvis, emit=lambda text: (log.info("evolution: %s", text),
+                                                              _push("event", text=f"\U0001f9ec {text}")))
+        except Exception as exc:
+            log.warning("evolution loop unavailable: %s", exc)
         try:
             from core import heartbeat
 
