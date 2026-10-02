@@ -596,6 +596,126 @@ def cmd_page(args) -> int:
     return 0
 
 
+def cmd_evolution(args) -> int:
+    """The closed loop: what it has measured, what it has changed, and how far it is trusted."""
+    import time as _time
+
+    from .evolution import bench, cases, ledger, probation, telemetry, trust
+
+    action = (args.action or "status").lower()
+    rest = list(args.rest or [])
+
+    def when(stamp):
+        return _time.strftime("%d %b %H:%M", _time.localtime(float(stamp or 0))) if stamp else "-"
+
+    if action == "mode":
+        if not rest:
+            print(f"Mode: {trust.mode()}   (one of {', '.join(trust.MODES)})")
+            return 0
+        try:
+            print(f"Mode set to {trust.set_mode(rest[0])}.")
+        except ValueError as exc:
+            print(exc)
+            return 1
+        return 0
+    if action == "patches":
+        if rest:
+            trust.allow_patches(rest[0].lower() in ("on", "yes", "true", "1"))
+        print(f"Changing my own source: {'allowed' if trust.patches_allowed() else 'needs a yes each time'}")
+        return 0
+    if action == "stop":
+        print("Stopped. Nothing will change itself until: jarvis evolution resume"
+              if trust.stop(" ".join(rest)) else "Couldn't write the stop file.")
+        return 0
+    if action == "resume":
+        print("Resumed." if trust.resume() else "It wasn't stopped.")
+        return 0
+    if action == "trust":
+        print(f"Mode: {trust.mode()}\n")
+        for row in trust.summary():
+            mark = "yes" if row["trusted"] else "no"
+            print(f"  {row['kind']:<10} {mark:<4} survived {row['survived']:<3} "
+                  f"rolled back {row['rolled_back']:<3} {row['why'][:60]}")
+        return 0
+    if action == "telemetry":
+        rows = [telemetry.health(name) for name in telemetry._load()]
+        if not rows:
+            print("Nothing has run yet.")
+            return 0
+        rows.sort(key=lambda r: -r["trouble"])
+        for row in rows[:25]:
+            print(f"  {row['skill']:<24} {row['runs']:>3} runs  {row['crashes']} crash(es)  "
+                  f"{row['errors']} error answer(s)  trouble {row['trouble']:.0%}")
+        return 0
+    if action == "probation":
+        rows = probation._load()
+        if not rows:
+            print("Nothing has been on probation.")
+            return 0
+        for row in rows[-20:]:
+            print(f"  {when(row.get('started'))}  {row.get('kind',''):<10} {row.get('skill',''):<22} "
+                  f"{row.get('state',''):<14} {str(row.get('why_settled') or row.get('why') or '')[:50]}")
+        return 0
+    if action == "cases":
+        rows = cases.tasks()
+        if not rows:
+            print("The benchmark hasn't learned anything from your requests yet.")
+            return 0
+        for row in rows:
+            print(f"  {row['id']}  {len(row['bug_cases'])} bug-catcher(s), {len(row['cases'])} case(s), "
+                  f"asked {row['hits']}x  {row['request'][:54]}")
+        return 0
+    if action == "ledger":
+        limit = int(rest[0]) if rest and rest[0].isdigit() else 25
+        for entry in ledger.read(limit=limit):
+            extra = {k: v for k, v in entry.items() if k not in ("at", "event", "rows")}
+            print(f"  {when(entry['at'])}  {entry['event']:<22} "
+                  + ", ".join(f"{k}={str(v)[:40]}" for k, v in list(extra.items())[:4]))
+        return 0
+    if action in ("benchmark", "bench"):
+        from .config import load_settings
+        from .llm_router import LLMRouter
+
+        settings = load_settings()
+        print("Forging each benchmark task from scratch - this takes a few minutes.\n")
+        result = bench.run(LLMRouter(settings), settings, source="cli",
+                           emit=lambda _stage, message: print(f"  {message}", flush=True))
+        print(f"\n  score {result['score']:.2f}"
+              + (f"   learned {result['learned_score']:.2f}" if result["learned_score"] is not None else ""))
+        for row in result["rows"]:
+            print(f"    {row['task']:<22} {row['passed']}/{row['total']}  {row['secs']}s"
+                  + (f"  {row.get('note', '')[:50]}" if not row["forged"] else ""))
+            for miss in row.get("failures", []):
+                print(f"        missed: {miss}")
+        baseline = bench.load_baseline()
+        ok, why = bench.accept(result, baseline)
+        print(f"\n  {'OK' if ok else 'REGRESSION'}: {why}")
+        if "--save" in rest or "--save-baseline" in rest:
+            print("  Saved as part of the baseline." if bench.save_baseline(result)
+                  else "  Not saved: a run that forged nothing is a failure, not a new bar.")
+        else:
+            print("  (not recorded - add --save to fold this into the baseline)")
+        return 0
+
+    # default: status
+    print(f"Mode: {trust.mode()}" + ("   [STOPPED]" if trust.stopped() else ""))
+    baseline = bench.load_baseline()
+    if baseline:
+        print(f"Benchmark: {baseline['score']:.2f} over the last {len(baseline.get('history') or [])} run(s)"
+              + (f", learned {baseline['learned_score']:.2f}" if baseline.get("learned_score") is not None else ""))
+    else:
+        print("Benchmark: never run - jarvis evolution benchmark --save")
+    trusted = [r["kind"] for r in trust.summary() if r["trusted"]]
+    print(f"Trusted to act on its own: {', '.join(trusted) if trusted else 'nothing yet'}")
+    watching = probation.watching()
+    print(f"On probation: {len(watching)}" + (f" ({', '.join(r['skill'] for r in watching[:4])})" if watching else ""))
+    rough = telemetry.worst(3)
+    if rough:
+        print("Struggling: " + ", ".join(f"{r['skill']} ({r['trouble']:.0%})" for r in rough))
+    print(f"Learned benchmark tasks: {len(cases.tasks())}")
+    return 0
+
+
 def cmd_gaps(args) -> int:
     """What you have asked for and didn't get - and, on request, building them.
 
@@ -1197,6 +1317,13 @@ def build_parser() -> argparse.ArgumentParser:
     gaps_p.add_argument("--limit", type=int, default=10, help="how many to list")
     gaps_p.add_argument("--count", type=int, default=3, help="how many to build in one go")
     gaps_p.set_defaults(func=cmd_gaps)
+
+    evo = sub.add_parser("evolution", help="the self-improvement loop: measure, change, keep or roll back")
+    evo.add_argument("action", nargs="?", default="status",
+                     help="status | benchmark [--save] | trust | mode <m> | patches on|off | "
+                          "telemetry | probation | cases | ledger [n] | stop | resume")
+    evo.add_argument("rest", nargs="*")
+    evo.set_defaults(func=cmd_evolution)
 
     page_p = sub.add_parser("page", help="open a skill's own page (the little app some skills come with)")
     page_p.add_argument("skill", nargs="?", help="which skill; omit to list the ones that have a page")

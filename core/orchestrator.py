@@ -943,6 +943,27 @@ class Jarvis:
         return context
 
     @staticmethod
+    def _note_run(skill, request: str, *, crashed: bool = False, answer: str = "",
+                  started: float = 0.0) -> None:
+        """Write down how that run went, so the evolution loop can see what the sandbox cannot.
+
+        Verification says a skill worked on the day it was built; this says whether it still does. A
+        real input that crashed a skill also becomes a permanent case - the one thing you know for
+        certain about a bug is the input that found it.
+        """
+        try:
+            from .evolution import telemetry
+
+            telemetry.record(skill.name, request=request, crashed=crashed, answer=answer,
+                             seconds=max(0.0, time.monotonic() - started) if started else 0.0)
+            if crashed and getattr(skill, "origin", "") == "evolved":
+                from .evolution import cases
+
+                cases.remember_crash(getattr(skill, "description", "") or skill.name, request)
+        except Exception:
+            pass        # measuring must never be the thing that breaks a run
+
+    @staticmethod
     def _broken_artifact(context: dict, text: str, request: str = "") -> str:
         """Everything this run put on disk, checked against what its name promises. "" when all is well.
 
@@ -991,6 +1012,7 @@ class Jarvis:
         This is the adaptive loop: a skill that passed the sandbox can still be wrong live (bad API call,
         wrong library usage). We observe the failure, feed it back to the drafter, and re-run - bounded.
         """
+        started_at = time.monotonic()
         try:
             context = self._context(request, depth, skill=skill.name)
             result = skill.run(request, context)
@@ -998,10 +1020,12 @@ class Jarvis:
             return str(exc)  # the user declined (or it's denied) - not a bug, don't repair
         except Exception:
             error = traceback.format_exc(limit=6)
+            self._note_run(skill, request, crashed=True, answer=error, started=started_at)
         else:
             if result is None:
                 return None  # the skill deliberately declined this request
             text = str(result)
+            self._note_run(skill, request, answer=text, started=started_at)
             wrong = self._broken_artifact(context, text, request)
             if wrong:
                 # "Wrote soda.png to your Desktop" was true about the writing and false about the file.
