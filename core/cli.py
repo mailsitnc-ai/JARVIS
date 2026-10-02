@@ -777,7 +777,7 @@ def cmd_evolution(args) -> int:
         baseline = bench.load_baseline()
         ok, why = bench.accept(result, baseline)
         print(f"\n  {'OK' if ok else 'REGRESSION'}: {why}")
-        if "--save" in rest or "--save-baseline" in rest:
+        if getattr(args, "save", False):
             print("  Saved as part of the baseline." if bench.save_baseline(result)
                   else "  Not saved: a run that forged nothing is a failure, not a new bar.")
         else:
@@ -1420,6 +1420,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "genome [try] | benchmark [--save] | soak [days] | trust | mode <m> | "
                           "patches on|off | telemetry | probation | cases | ledger [n] | stop | resume")
     evo.add_argument("rest", nargs="*")
+    # Declared, not sniffed out of `rest`: argparse treats a leading -- as an option and refuses the
+    # whole command before cmd_evolution ever runs.
+    evo.add_argument("--save", "--save-baseline", dest="save", action="store_true",
+                     help="fold this benchmark run into the baseline")
     evo.set_defaults(func=cmd_evolution)
 
     page_p = sub.add_parser("page", help="open a skill's own page (the little app some skills come with)")
