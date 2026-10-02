@@ -64,6 +64,16 @@ _A_SCREEN = re.compile(r"\b(?:app|page|ui|interface|dashboard|tracker|screen|boa
                       r"calendar|form|button|visual|widget)\b", re.IGNORECASE)
 
 
+def _house_rules() -> list[str]:
+    """Guidelines the evolution loop has adopted. Empty - and silent - when it isn't running."""
+    try:
+        from core.evolution import genome
+
+        return genome.guidelines()
+    except Exception:
+        return []
+
+
 def _wants_a_page(spec: CapabilitySpec, request: str) -> bool:
     """Does this sound like something with a screen, rather than a sentence?"""
     return bool(_A_SCREEN.search(f"{request} {spec.description} {spec.plan}"))
@@ -75,6 +85,11 @@ def draft_skill(llm, spec: CapabilitySpec, request: str, feedback: str | None = 
     prompt = _draft_prompt(spec.description, spec.plan, request, spec.name, spec.triggers)
     if lessons:
         prompt += "\n\nLessons from past attempts, don't repeat these mistakes:\n- " + "\n- ".join(lessons[-4:])
+    house_rules = _house_rules()
+    if house_rules:
+        # Rules that have been measured, unlike the lessons above - each one beat the benchmark with it
+        # off before it was allowed in here. See core/evolution/genome.py.
+        prompt += "\n\nRules that have proved themselves here, follow them:\n- " + "\n- ".join(house_rules)
     if feedback:
         prompt += fill(RETRY_SUFFIX, feedback=feedback[-3000:], code=(previous_code or "")[-6000:])
     messages = [{"role": "system", "content": CODER_SYSTEM}]

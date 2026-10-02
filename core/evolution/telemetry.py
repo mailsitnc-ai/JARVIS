@@ -18,6 +18,8 @@ import re
 import time
 from pathlib import Path
 
+from . import clock
+
 KEEP = 40            # runs remembered per skill
 CRASH = 1.0          # what a crash counts for when judging health
 ERROR = 0.45         # ... and what a politely-worded failure counts for
@@ -61,7 +63,7 @@ def record(skill: str, *, request: str = "", crashed: bool = False, answer: str 
     if not name:
         return {}
     bad = bool(crashed) or bool(LOOKS_LIKE_FAILURE.search(str(answer or "")))
-    entry = {"at": float(now if now is not None else time.time()),
+    entry = {"at": float(now if now is not None else clock.now()),
              "ok": not bad, "crashed": bool(crashed),
              "ask": str(request or "")[:160], "secs": round(float(seconds), 2)}
     if bad:
@@ -105,7 +107,7 @@ def worst(limit: int = 5, least_runs: int = 3) -> list[dict]:
 
 def idle(days: float = 60.0, now: float | None = None) -> list[str]:
     """Skills nothing has used in a long time - candidates for retirement, never for deletion here."""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     out = []
     for name, entries in _load().items():
         if entries and now - float(entries[-1].get("at") or 0) > days * 86400:

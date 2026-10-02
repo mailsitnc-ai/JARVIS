@@ -16,21 +16,23 @@ from __future__ import annotations
 
 import time
 
-from . import bench, cases, ledger, probation, proposals, telemetry, triggers, trust
+from . import clock
+from . import bench, cases, genome, goals, ledger, probation, proposals, telemetry, triggers, trust
 
 BUDGET = 2                # changes applied per pass
 DRIFT_DAYS = 7.0          # how often the benchmark is re-run to check for drift
+GOALS_HOURS = 24.0        # how often it steps back and looks at what KEEPS going wrong
 PASS_HOURS = 6.0          # how often this pass runs
 
 
 def due(now: float | None = None) -> bool:
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     last = ledger.read(event="maintenance", limit=1)
     return not last or (now - float(last[0].get("at") or 0)) >= PASS_HOURS * 3600
 
 
 def drift_due(now: float | None = None) -> bool:
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     last = ledger.read(event="drift", limit=1)
     return not last or (now - float(last[0].get("at") or 0)) >= DRIFT_DAYS * 86400
 
@@ -38,7 +40,7 @@ def drift_due(now: float | None = None) -> bool:
 def run(hands, now: float | None = None, budget: int = BUDGET) -> list[str]:
     """One maintenance pass. `hands` is what JARVIS can actually do - see Hands below. Returns what
     happened, in sentences, for the panel and the log."""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     said: list[str] = []
 
     if trust.stopped():
@@ -71,16 +73,47 @@ def run(hands, now: float | None = None, budget: int = BUDGET) -> list[str]:
         said.append(detail)
         spent += 1
 
-    # 4. Tidy up after itself.
+    # 4. Once a day, step back: what keeps going wrong, rather than what went wrong this morning.
+    if _goals_due(now):
+        goals.refresh(now)
+        said += goals.pursue(hands, budget=1, now=now)
+        ledger.log("goals_pass", open=len(goals.open_goals()))
+
+    # 5. Tidy up after itself.
     proposals.stale()
     ledger.prune(now)
 
-    # 5. Once a week, check the benchmark has not quietly drifted.
+    # 6. Once a week: check the benchmark has not quietly drifted, and try one new forge rule. Both
+    #    cost several benchmark runs, which is minutes, so neither belongs in the six-hourly pass.
     if drift_due(now):
         said += _check_drift(hands, now)
+        said += _try_a_rule(hands)
 
     ledger.log("maintenance", did=len(said), applied=spent)
     return said
+
+
+def _goals_due(now: float) -> bool:
+    last = ledger.read(event="goals_pass", limit=1)
+    return not last or (now - float(last[0].get("at") or 0)) >= GOALS_HOURS * 3600
+
+
+def _try_a_rule(hands) -> list[str]:
+    """Harvest a rule from what keeps going wrong in drafting, and measure one candidate.
+
+    Harvesting is free; measuring is four benchmark runs, so exactly one candidate a week gets tried.
+    """
+    try:
+        lessons = hands.lessons()
+    except Exception:
+        lessons = []
+    genome.from_lessons(lessons)
+    waiting = genome.candidates()
+    if not waiting or not trust.may_apply("guideline")[0]:
+        return []
+    keep, why = genome.consider(waiting[0], hands.benchmark)
+    return [f"New forge rule {'adopted' if keep else 'rejected'}: "
+            f"\u201c{waiting[0]['text'][:70]}\u201d - {why}"]
 
 
 def _carry_out(hands, item: dict) -> tuple[bool, str]:
@@ -156,6 +189,12 @@ class Hands:
 
     def gaps(self) -> list[dict]:
         return []
+
+    def lessons(self) -> list[str]:
+        return []
+
+    def request_for(self, subject: str) -> str:
+        return subject
 
     def benchmark(self) -> dict:
         raise NotImplementedError

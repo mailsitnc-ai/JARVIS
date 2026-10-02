@@ -24,6 +24,8 @@ import json
 import time
 from pathlib import Path
 
+from . import clock
+
 MODES = ("off", "propose", "earned", "auto")
 EARN = 5             # changes of a kind that must survive probation before it is trusted
 FORGIVE = 30.0       # days after a rollback before that kind can start earning again
@@ -143,7 +145,7 @@ def record(kind: str, limit: int = 400) -> dict:
 
 def earned(kind: str, now: float | None = None) -> bool:
     """Has this kind earned the right to apply itself?"""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     row = record(kind)
     if row["last_rollback"] and now - row["last_rollback"] < FORGIVE * 86400:
         return False                          # a rollback costs the licence for a while

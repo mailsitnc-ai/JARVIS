@@ -600,7 +600,8 @@ def cmd_evolution(args) -> int:
     """The closed loop: what it has measured, what it has changed, and how far it is trusted."""
     import time as _time
 
-    from .evolution import bench, cases, ledger, probation, proposals, telemetry, trust
+    from .evolution import (bench, cases, genome, goals, ledger, probation, proposals,
+                            soak as soak_mod, telemetry, trust)
 
     action = (args.action or "status").lower()
     rest = list(args.rest or [])
@@ -716,6 +717,48 @@ def cmd_evolution(args) -> int:
         lines = maintenance.run(hands_mod.Hands(jarvis))
         print("\n".join(f"  {line}" for line in lines) if lines else "  Nothing needed doing.")
         return 0
+    if action == "goals":
+        goals.refresh()
+        rows = goals._load()
+        if not rows:
+            print("Nothing keeps going wrong often enough to be a goal. That is the good outcome.")
+            return 0
+        for row in rows[-12:]:
+            print(f"  {row['state']:<8} {row['title'][:44]:<46} seen {row['times']}x  "
+                  f"step {goals.next_step(row)}  tried {row.get('tries', 0)}x")
+            for piece in (row.get("why") or [])[:2]:
+                print(f"            - {str(piece)[:78]}")
+        return 0
+    if action == "genome":
+        if rest and rest[0] == "try":
+            from .config import load_settings
+            from .llm_router import LLMRouter
+
+            waiting = genome.candidates()
+            if not waiting:
+                print("No candidate rules. They come from mistakes the forge keeps repeating.")
+                return 0
+            settings = load_settings()
+            print(f"Measuring \u201c{waiting[0]['text'][:70]}\u201d - four benchmark runs, several "
+                  f"minutes.\n")
+            keep, why = genome.consider(
+                waiting[0], lambda: bench.run(LLMRouter(settings), settings, source="genome"))
+            print(f"  {'Adopted' if keep else 'Rejected'}: {why}")
+            return 0
+        rules = genome.adopted()
+        waiting = genome.candidates()
+        print("Rules the forge follows, each one measured before it was let in:\n"
+              if rules else "No rules have earned their place yet.\n")
+        for row in rules:
+            print(f"  + {row['text'][:88]}")
+            print(f"      {str(row.get('why') or '')[:84]}")
+        if waiting:
+            print(f"\n  {len(waiting)} candidate(s) waiting - jarvis evolution genome try")
+        return 0
+    if action == "soak":
+        days = int(rest[0]) if rest and rest[0].isdigit() else 45
+        print(f"Living through {days} simulated days with an unreliable machine...\n")
+        return soak_mod.main(["--days", str(days), "--runs", "3", "--mode", "auto"])
     if action in ("benchmark", "bench"):
         from .config import load_settings
         from .llm_router import LLMRouter
@@ -761,7 +804,11 @@ def cmd_evolution(args) -> int:
     rough = telemetry.worst(3)
     if rough:
         print("Struggling: " + ", ".join(f"{r['skill']} ({r['trouble']:.0%})" for r in rough))
-    print(f"Learned benchmark tasks: {len(cases.tasks())}")
+    open_goals = goals.open_goals()
+    if open_goals:
+        print("Keeps going wrong: " + ", ".join(g["title"][:28] for g in open_goals[:3]))
+    rules = genome.adopted()
+    print(f"Learned benchmark tasks: {len(cases.tasks())}   forge rules proved: {len(rules)}")
     return 0
 
 
@@ -1369,9 +1416,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     evo = sub.add_parser("evolution", help="the self-improvement loop: measure, change, keep or roll back")
     evo.add_argument("action", nargs="?", default="status",
-                     help="status | list | approve <id> | reject <id> | maintain | benchmark [--save] | "
-                          "trust | mode <m> | patches on|off | telemetry | probation | cases | "
-                          "ledger [n] | stop | resume")
+                     help="status | list | approve <id> | reject <id> | maintain | goals | "
+                          "genome [try] | benchmark [--save] | soak [days] | trust | mode <m> | "
+                          "patches on|off | telemetry | probation | cases | ledger [n] | stop | resume")
     evo.add_argument("rest", nargs="*")
     evo.set_defaults(func=cmd_evolution)
 

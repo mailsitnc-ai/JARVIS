@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from pathlib import Path
+
+from . import clock
 
 WATCH_RUNS = 8        # how many runs before a verdict
 WATCH_DAYS = 14.0     # or this long, whichever comes first
@@ -52,8 +55,11 @@ def watching() -> list[dict]:
 def start(kind: str, skill: str, *, before: dict | None = None, previous_code: str = "",
           why: str = "", now: float | None = None) -> dict:
     """Put a change under watch. `before` is the health of what it replaced, if there was anything."""
-    now = time.time() if now is None else float(now)
-    entry = {"id": f"{skill}-{int(now)}", "kind": str(kind), "skill": str(skill),
+    now = clock.now() if now is None else float(now)
+    # The seconds are not enough: two changes to one skill inside the same second collide, and then
+    # one of them can never be settled because settle() finds the wrong row. The soak hit this in a
+    # simulated hour; a real machine hits it whenever a repair follows a build quickly.
+    entry = {"id": f"{skill}-{int(now)}-{uuid.uuid4().hex[:4]}", "kind": str(kind), "skill": str(skill),
              "started": now, "state": "watching", "why": str(why)[:300],
              "before": dict(before or {}), "runs_at_start": int((before or {}).get("runs") or 0),
              "previous_code": previous_code or ""}
@@ -68,7 +74,7 @@ def start(kind: str, skill: str, *, before: dict | None = None, previous_code: s
 
 def verdict(entry: dict, after: dict, now: float | None = None) -> tuple[str, str]:
     """(what to do, why) for one watched change: "wait", "keep", "ineffective" or "revert"."""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     runs = int(after.get("runs") or 0) - int(entry.get("runs_at_start") or 0)
     old_enough = (now - float(entry.get("started") or 0)) >= WATCH_DAYS * 86400
     if runs < WATCH_RUNS and not old_enough:
@@ -95,7 +101,7 @@ def settle(entry_id: str, outcome: str, why: str) -> dict | None:
         if row.get("id") == entry_id:
             row["state"] = outcome
             row["why_settled"] = why
-            row["settled"] = time.time()
+            row["settled"] = clock.now()
             _save(rows)
             from . import ledger
 

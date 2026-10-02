@@ -16,6 +16,8 @@ import random
 import time
 from pathlib import Path
 
+from . import clock
+
 TASKS = 12           # most learned tasks kept
 CASES = 14           # most cases per task
 MIN_REQUEST = 12     # a request shorter than this is not a task, it is a word
@@ -66,7 +68,7 @@ def learn(request: str, cases: list[dict], *, bug_cases: list[dict] | None = Non
     row = next((r for r in rows if r.get("id") == tid), None)
     if row is None:
         row = {"id": tid, "request": asked, "cases": [], "bug_cases": [], "source": source,
-               "added": time.time(), "hits": 0}
+               "added": clock.now(), "hits": 0}
         rows.append(row)
     seen = {json.dumps(c, sort_keys=True, default=str) for c in row["cases"] + row["bug_cases"]}
     for bucket, fresh in (("bug_cases", bugs), ("cases", good)):
@@ -110,7 +112,7 @@ def as_tasks(limit: int = 3, seed: int | None = None) -> list[dict]:
     rows = _load()
     must = [r for r in rows if r.get("bug_cases")]
     rest = [r for r in rows if not r.get("bug_cases")]
-    random.Random(seed if seed is not None else int(time.time() // 86400)).shuffle(rest)
+    random.Random(seed if seed is not None else int(clock.now() // 86400)).shuffle(rest)
     picked = (must + rest)[:max(0, int(limit))]
     return [{"id": f"learned_{r['id']}", "learned": True, "build": r["request"],
              "cases": (list(r["bug_cases"]) + list(r["cases"]))[:CASES]} for r in picked]

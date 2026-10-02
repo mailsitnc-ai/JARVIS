@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+from . import clock
+
 KEEP = 120           # proposals remembered
 SAME_AGAIN = 3.0     # days before the same proposal is raised afresh rather than bumped
 STATES = ("pending", "approved", "rejected", "applied", "failed", "stale")
@@ -52,7 +54,7 @@ def propose(kind: str, target: str, why: str, *, evidence: list | None = None,
     Bumping rather than duplicating matters: a skill that crashes every day would otherwise fill the
     list with thirty copies of the same sentence, and a list nobody can read is a list nobody reads.
     """
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     rows = _load()
     for row in rows:
         if (row.get("kind") == kind and row.get("target") == target
@@ -100,7 +102,7 @@ def mark(proposal_id: str, state: str, detail: str = "") -> dict | None:
         if row.get("id") == proposal_id:
             row["state"] = state
             row["detail"] = str(detail)[:300]
-            row["settled"] = time.time()
+            row["settled"] = clock.now()
             _save(rows)
             from . import ledger
 
@@ -112,7 +114,7 @@ def mark(proposal_id: str, state: str, detail: str = "") -> dict | None:
 
 def stale(days: float = 30.0, now: float | None = None) -> int:
     """Forget what has been pending for a month. Returns how many were let go."""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     gone = 0
     for row in _load():
         if row.get("state") == "pending" and now - float(row.get("raised") or 0) > days * 86400:

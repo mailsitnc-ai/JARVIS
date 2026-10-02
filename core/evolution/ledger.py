@@ -14,6 +14,8 @@ import json
 import time
 from pathlib import Path
 
+from . import clock
+
 KEEP = 2000          # entries
 DAYS = 180.0         # and nothing older than six months
 
@@ -35,7 +37,7 @@ def log(event: str, **fields) -> dict:
     their own - a probation entry, a proposal - and a parameter that collides with its own payload is a
     trap laid for the next caller.
     """
-    entry = {"at": time.time(), "event": str(event)}
+    entry = {"at": clock.now(), "event": str(event)}
     for key, value in fields.items():
         try:
             json.dumps(value, default=str)
@@ -77,7 +79,7 @@ def read(event: str = "", since: float = 0.0, limit: int = 200) -> list[dict]:
 
 def prune(now: float | None = None) -> int:
     """Drop what is too old or too much. Returns how many entries were let go."""
-    now = time.time() if now is None else float(now)
+    now = clock.now() if now is None else float(now)
     try:
         lines = path().read_text(encoding="utf-8").splitlines()
     except OSError:

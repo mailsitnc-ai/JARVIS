@@ -48,6 +48,21 @@ class Hands(maintenance.Hands):
         return gaps.several(asked_before, limit=4,
                             handled=lambda text: bool(self.jarvis.candidates(text)))
 
+    def lessons(self) -> list[str]:
+        """What drafting keeps getting wrong - the raw material a forge rule is distilled from."""
+        try:
+            return list(self.jarvis.learning.recent_lessons(limit=40,
+                                                            kinds=("build_failed", "skill_crashed")))
+        except Exception:
+            return []
+
+    def request_for(self, subject: str) -> str:
+        """The words that originally asked for this, so a rebuild starts from the request rather than
+        from the name of the file that failed."""
+        found = self.jarvis.registry.get(subject)
+        described = getattr(found, "description", "") if found else ""
+        return described or subject
+
     def benchmark(self) -> dict:
         return bench.run(self.jarvis.llm, self.jarvis.settings, source="drift")
 
