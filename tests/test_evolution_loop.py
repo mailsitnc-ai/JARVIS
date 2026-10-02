@@ -7,6 +7,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -567,6 +568,47 @@ class MaintenanceTests(IsolatedCase):
         proposals.propose("skill", "some thing", "asked twice", request="some thing")
         maintenance.run(Broken())
         self.assertEqual(proposals.get(proposals._load()[0]["id"])["state"], "failed")
+
+
+class IsolationTests(IsolatedCase):
+    """A test run must not be able to write into the history the evolution loop reads back.
+
+    It could. The conversation store lives inside the repository rather than the user data directory,
+    so JARVIS_DATA_DIR - which exists precisely so a test cannot touch real data - did not cover it. A
+    day of test scripts put twelve invented requests into the real history, and the loop then did
+    exactly its job and proposed building a skill for a request nobody had ever made.
+    """
+
+    def test_the_history_follows_the_isolation_flag(self):
+        from core.config import memory_dir
+
+        self.assertTrue(str(memory_dir()).startswith(str(self.tmp)),
+                        f"{memory_dir()} is not inside the test's own directory")
+
+    def test_without_the_flag_it_is_the_real_one(self):
+        import os
+
+        from core.config import MEMORY_DIR, memory_dir
+
+        with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items()
+                                          if k != "JARVIS_DATA_DIR"}, clear=True):
+            self.assertEqual(memory_dir(), MEMORY_DIR)
+
+    def test_what_a_test_writes_cannot_become_a_proposal_about_real_use(self):
+        from core.config import MEMORY_DIR, load_settings
+        from core.orchestrator import Jarvis
+        from tests.helpers import FakeLLM
+
+        jarvis = Jarvis(load_settings(), llm=FakeLLM())
+        for _ in range(3):
+            jarvis.memory.record("some invented request", "nope", None, "evolution-failed", "fake")
+        self.assertTrue(str(jarvis.memory.directory).startswith(str(self.tmp)))
+        # Read the REAL store by its own path, not through memory_dir(), which under a test correctly
+        # points back at the test's own directory - the first version of this assertion checked the
+        # file it had just written and passed for the wrong reason.
+        real = (MEMORY_DIR / "interactions.jsonl")
+        if real.exists():
+            self.assertNotIn("some invented request", real.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -821,11 +821,11 @@ def cmd_gaps(args) -> int:
     import time as _time
 
     from . import gaps
-    from .config import MEMORY_DIR
+    from .config import memory_dir
     from memory.store import MemoryStore
 
     try:
-        asked_before = MemoryStore(MEMORY_DIR, 5000).interactions()
+        asked_before = MemoryStore(memory_dir(), 5000).interactions()
     except OSError:
         asked_before = []
     from .skill_loader import SkillRegistry
@@ -1052,9 +1052,9 @@ def cmd_google(args) -> int:
 def _learning_store():
     from memory.learning import LearningStore
 
-    from .config import MEMORY_DIR
+    from .config import memory_dir
 
-    return LearningStore(MEMORY_DIR)
+    return LearningStore(memory_dir())
 
 
 def cmd_teach(args) -> int:
@@ -1181,7 +1181,7 @@ def cmd_doctor(args) -> int:
     from window_manager import ipc
     from window_manager.hotkey import parse_hotkey
 
-    from .config import MEMORY_DIR
+    from .config import memory_dir
     from .llm_router import LLMError, LLMRouter
     from .skill_loader import SkillRegistry
     from .winsys import memory_status
@@ -1244,12 +1244,12 @@ def cmd_doctor(args) -> int:
     print(f"  enabled={settings.get('evolution.enabled')}  attempts={settings.get('evolution.max_attempts')}  "
           f"sandbox={settings.get('evolution.sandbox_timeout_s')}s/{settings.get('evolution.sandbox_memory_mb')}MB  "
           f"risky calls allowed={settings.get('evolution.allow_risky_calls')}")
-    memory = MemoryStore(MEMORY_DIR)
+    memory = MemoryStore(memory_dir())
     print(f"  memory: {len(memory.interactions())} interactions, {len(memory.evolution_events())} evolution events")
 
     from memory.learning import LearningStore
 
-    learning = LearningStore(MEMORY_DIR)
+    learning = LearningStore(memory_dir())
     print(f"  learning: {len(learning.hints())} learned routes, {learning.lesson_count()} lessons")
 
     from .google import GoogleAuth

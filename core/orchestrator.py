@@ -26,7 +26,7 @@ from evolution_engine.analyzer import is_meta_request, looks_actionable
 
 from .actions import ActionBroker, ActionRequest, Blocked
 from .actions import _normalize_decision
-from .config import MEMORY_DIR, ROOT, Settings, load_settings
+from .config import ROOT, Settings, load_settings, memory_dir
 from .focus import Focus
 from .interpreter import normalize_command, smalltalk_reply
 from .llm_router import LLMError, LLMRouter
@@ -166,7 +166,7 @@ class Jarvis:
         self.registry = registry if registry is not None else SkillRegistry()
         self.registry.reload()
         self.memory = memory if memory is not None else MemoryStore(
-            MEMORY_DIR, int(self.settings.get("memory.max_interactions", 5000)))
+            memory_dir(), int(self.settings.get("memory.max_interactions", 5000)))
         self.learning = learning if learning is not None else LearningStore(self.memory.directory)
         self.evolution = EvolutionEngine(self.llm, self.registry, self.settings, self.memory,
                                          emit=self._emit, archive_dir=archive_dir, learning=self.learning,

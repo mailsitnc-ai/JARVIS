@@ -305,10 +305,10 @@ def known_names(limit: int = 40) -> list[str]:
     """Contact/group names from past messaging requests, so Whisper spells them right."""
     try:
         import json
-        from core.config import MEMORY_DIR
+        from core.config import memory_dir
         from core.messaging import parse_message_command
         names: collections.Counter = collections.Counter()
-        path = MEMORY_DIR / "interactions.jsonl"
+        path = memory_dir() / "interactions.jsonl"
         if not path.is_file():
             return []
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:

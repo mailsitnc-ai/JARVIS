@@ -21,6 +21,23 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = ROOT / "skills"
 MEMORY_DIR = ROOT / "memory" / "data"
+
+
+def memory_dir() -> Path:
+    """Where the conversation history lives.
+
+    It sits inside the repository rather than the user data directory, for the good reason that it is
+    JARVIS's own working memory and moving it now would orphan everything already remembered. The
+    consequence nobody noticed: JARVIS_DATA_DIR, which exists so a test run cannot touch real data,
+    did not cover it. A day of test scripts wrote twelve invented requests into the real history, and
+    the evolution loop - doing exactly its job - read them back and proposed building a skill for a
+    request that had never been made.
+
+    So the override applies here too. Real use is unchanged; anything with JARVIS_DATA_DIR set gets
+    its own history and leaves this one alone.
+    """
+    override = os.environ.get("JARVIS_DATA_DIR", "").strip()
+    return (Path(override) / "memory") if override else MEMORY_DIR
 ARCHIVE_DIR = ROOT / "evolution_engine" / "archive"
 
 DEFAULTS: dict[str, Any] = {

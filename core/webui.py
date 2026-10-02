@@ -274,8 +274,9 @@ class Desk:
         except Exception:
             out.append({"name": "Voice", "state": "Idle", "ok": False, "detail": ""})
         try:
-            from core.orchestrator import MEMORY_DIR
-            kept = len(list(Path(MEMORY_DIR).glob("*.json"))) if Path(MEMORY_DIR).exists() else 0
+            from core.config import memory_dir
+            where = memory_dir()
+            kept = len(list(where.glob("*.json"))) if where.exists() else 0
             out.append({"name": "Memory", "state": "Active", "ok": True,
                         "detail": f"{kept} file(s) of recall"})
         except Exception:
@@ -308,10 +309,10 @@ class Desk:
         """A glance at what JARVIS is carrying: the work in hand, and how you like it done."""
         out = []
         try:
-            from core.orchestrator import MEMORY_DIR
+            from core.config import memory_dir
             from memory.store import MemoryStore
 
-            store = MemoryStore(MEMORY_DIR, 5000)
+            store = MemoryStore(memory_dir(), 5000)
             kept = store.interactions()
             out.append({"label": "Conversations", "value": f"{len(kept)} remembered"})
             for item in reversed(kept[-2:]):
