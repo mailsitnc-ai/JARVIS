@@ -440,6 +440,59 @@ class SmallModelHardeningTests(IsolatedCase):
         self.assertEqual(contract_problems(make("evolved", [r"\b(?:bitcoin|btc|ethereum)\b"])), [])
         self.assertEqual(contract_problems(make("builtin", ["\\bsearch\\b"])), [])
 
+    def test_contract_rejects_every_regex_spelling_of_a_bare_word(self):
+        import types
+
+        from core.contract import contract_problems
+
+        def make(origin, triggers):
+            mod = types.ModuleType("m")
+            mod.SKILL = {"name": "demo_skill", "description": "d", "triggers": triggers, "origin": origin}
+            mod.run = lambda request, context: "ok"
+            return mod
+
+        # One word has many regex spellings. Rejecting only the one we pictured is how hey_ideas shipped
+        # with r"\bideas\b" and answered every brainstorm with five-minute film pitches.
+        for bad in (r"\bideas\b",                 # the spelling that got through
+                    r"\b(?:search)\b",            # a non-capturing wrapper around the word
+                    r"\b(search)\b",              # a capturing one
+                    r"(?:\b(?:search)\b)",        # nested wrappers
+                    r"(?i)\bsearch\b",            # an inline flag in front
+                    r"\b(?i:help)\b",             # a scoped inline flag
+                    r"^\s*open\s*$",              # anchors and padding instead of \b
+                    r"\A\bemail\b\Z",            # the other anchors
+                    r"  \bTips\b  ",              # whitespace and case
+                    r"\bideas?\b"):              # one pattern that is two bare words
+            self.assertTrue(any("too broad" in p for p in contract_problems(make("evolved", [bad]))), bad)
+
+        # What we tell the skill to do instead must keep passing: an alternation of the same word's
+        # synonyms is narrower than the word, not a bare word wearing a group.
+        for good in (r"\b(?:bitcoin|btc|ethereum)\b",
+                     r"\b(?:open|close)\b",
+                     r"\b(?:film|movie)\b[^.\n]{0,40}\bideas?\b",
+                     r"\bideas?\b[^.\n]{0,40}\b(?:film|movie|short)\b",
+                     r"\(search\)",               # escaped parens are literals, not a group
+                     r"\bideas\b[^\n]*\bfilm\b"):
+            self.assertEqual(contract_problems(make("evolved", [good])), [], good)
+        # And a built-in may still own a bare word, in any spelling.
+        self.assertEqual(contract_problems(make("builtin", [r"(?i)\b(?:search)\b"])), [])
+
+    def test_contract_rejects_bare_asking_for_help_words(self):
+        import types
+
+        from core.contract import contract_problems
+
+        def make(triggers):
+            mod = types.ModuleType("m")
+            mod.SKILL = {"name": "demo_skill", "description": "d", "triggers": triggers, "origin": "evolved"}
+            mod.run = lambda request, context: "ok"
+            return mod
+
+        # A skill owning "ideas" or "help" outright answers every brainstorm in every unrelated domain.
+        for bad in ("ideas", "idea", "suggestions", "recommend", "tips", "advice", "help", "topic"):
+            trigger = rf"\b{bad}\b"
+            self.assertTrue(any("too broad" in p for p in contract_problems(make([trigger]))), trigger)
+
     def test_heuristic_spec_names_the_capability_not_the_value(self):
         spec = heuristic_spec("count the vowels in the word banana")
         self.assertEqual((spec.name, spec.triggers), ("count_vowels", [r"\bvowels\b"]))

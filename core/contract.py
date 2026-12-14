@@ -35,13 +35,77 @@ _BROAD_WORDS = {
     "code", "app", "application", "web", "site", "website", "page", "note", "notes", "doc", "docs",
     "document", "download", "upload", "list", "new", "add", "time", "date", "weather", "news", "music",
     "song", "bitcoin", "crypto", "usd", "recipe", "recipes",
+    # Asking-for-help words. A skill triggering on just one of these answers every brainstorm, every
+    # request for advice and every cry for help with its one canned reply (this is what let hey_ideas
+    # answer "ideas" of any kind with five-minute film pitches).
+    "idea", "ideas", "suggest", "suggestion", "suggestions", "recommend", "recommendation",
+    "recommendations", "tip", "tips", "advice", "help", "options", "plan", "topic", "topics",
 }
+
+# The same single word has many regex spellings: r"\bsearch\b", r"(?i)^\s*(?:search)\s*$" and
+# r"\A(search)\Z" all match exactly "search" and all hijack routing identically. Peel the dressing off
+# before judging the word, or the rejection only catches whichever spelling we happened to picture.
+_INLINE_FLAGS = re.compile(r"^\(\?[aiLmsux]+\)")
+_GROUP_OPEN = re.compile(r"\((?:\?[aiLmsux]*:)?")
+_DRESSING = ("\\b", "\\B", "\\A", "\\Z", "\\z", "\\s*", "\\s?", "^", "$")
+
+
+def _unwrap_group(core: str) -> str | None:
+    """r"(?:x)", r"(x)" and r"(?i:x)" -> "x", or None when the group is not a bare-word wrapper.
+
+    Only a group that wraps the whole trigger and holds a single branch: r"\b(?:bitcoin|btc)\b" is the
+    alternation we are asking skills to use, so unwrapping it would reject the fix we recommend.
+    """
+    if not core.startswith("(") or not core.endswith(")"):
+        return None
+    depth = 0
+    index = 0
+    while index < len(core):
+        char = core[index]
+        if char == "\\":          # an escaped paren is a literal, not a group
+            index += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0 and index != len(core) - 1:
+                return None    # the group closes early, so it wraps only part of the trigger
+        elif char == "|" and depth == 1:
+            return None        # a top-level alternation is already narrower than one word
+        index += 1
+    if depth != 0:
+        return None
+    opening = _GROUP_OPEN.match(core)
+    return core[opening.end():-1].strip()
+
+
+def _bare_word(trigger: str) -> str:
+    """The plain word a trigger reduces to, or something that is not a word (r"\\bsearch\\b" -> "search")."""
+    core = str(trigger).strip()
+    for _ in range(8):  # wrappers nest, so peel until it stops shrinking
+        before = core
+        core = _INLINE_FLAGS.sub("", core).strip()
+        for token in _DRESSING:
+            core = core.replace(token, "")
+        core = core.strip()
+        unwrapped = _unwrap_group(core)
+        if unwrapped is not None:
+            core = unwrapped
+        if core == before:
+            break
+    return core.lower()
 
 
 def _too_broad(trigger: str) -> bool:
     """True when a trigger reduces to exactly one generic word (r"\\bsearch\\b" -> "search")."""
-    core = str(trigger).strip().replace("\\b", "").replace("^", "").replace("$", "").strip().lower()
-    return core in _BROAD_WORDS
+    core = _bare_word(trigger)
+    if core in _BROAD_WORDS:
+        return True
+    # r"\bideas?\b" is two bare words at once: "idea" and "ideas". Either one is enough to reject it.
+    if core.endswith("?") and len(core) > 2:
+        return core[:-1] in _BROAD_WORDS or core[:-2] in _BROAD_WORDS
+    return False
 
 
 def contract_problems(module) -> list[str]:
