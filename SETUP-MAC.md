@@ -12,10 +12,14 @@ JARVIS now runs natively on macOS as well as Windows — one codebase, platform-
 ## 2. Get the code
 
 ```bash
-cd ~/Desktop
-git clone <your-repo-url> JARVIS
-cd JARVIS
+git clone https://github.com/mailsitnc-ai/JARVIS.git ~/Desktop/JARVIS
+cd ~/Desktop/JARVIS
 ```
+
+**The short way from here:** `./install.sh` does steps 3 to 5 for you — it finds a Python that has
+Tcl/Tk, runs the suite against a throwaway data directory, installs a `jarvis` command on your PATH, and
+hands over to `jarvis setup` for the keys. See [INSTALL.md](INSTALL.md). The rest of this page is the
+manual path and the macOS-specific detail.
 
 ## 3. Install dependencies
 
@@ -35,11 +39,20 @@ and the summon hotkey. A newer Python also gives you the Tk panel window.
 ## 4. Add your API keys (you re-add these on the Mac)
 
 ```bash
+python3 jarvis.py setup --keys-only   # prompts for each key and checks it with a real call
+```
+
+Or one at a time, without the verification step:
+
+```bash
 python3 jarvis.py setkey groq      # paste your Groq key when prompted
 python3 jarvis.py setkey gemini    # paste your Gemini key (for vision)
 ```
 
-Or export them instead (these win over stored keys):
+Paste with **Cmd+V** — the key stays hidden while you paste, which is normal. If a hidden paste won't
+take, add `--show`.
+
+Or export them instead (these win over stored keys, including over one you paste afterwards):
 ```bash
 export GROQ_API_KEY=...
 export GEMINI_API_KEY=...

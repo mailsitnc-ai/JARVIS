@@ -8,12 +8,28 @@ Standard library only: no pip installs, nothing extra loaded into memory.
 
 ## Quick start
 
+Runs on **Windows and macOS** (and Linux, minus the window docking). Full detail in
+**[INSTALL.md](INSTALL.md)**; the short version:
+
 ```powershell
-.\install.ps1 -AddToPath        # finds Python, runs the tests, adds `jarvis` to PATH
-ollama pull qwen2.5-coder:0.5b-instruct-q8_0   # the local model, 531 MB, one time
-jarvis doctor --live            # model, skills, hotkey, daemon, plus a real local round trip
+git clone https://github.com/mailsitnc-ai/JARVIS.git $HOME\Desktop\JARVIS
+cd $HOME\Desktop\JARVIS
+.\install.ps1 -AddToPath        # finds Python, runs the tests, adds `jarvis` to PATH, starts setup
+```
+
+```bash
+git clone https://github.com/mailsitnc-ai/JARVIS.git ~/Desktop/JARVIS
+cd ~/Desktop/JARVIS && ./install.sh
+```
+
+Both installers hand over to `jarvis setup` — six skippable questions that paste and **verify** your API
+keys, pull the local model, and set what JARVIS may do to your computer. Re-run it any time:
+
+```powershell
+jarvis setup                    # the whole thing again (nothing it does is one-way)
+jarvis setup --keys-only        # just the API keys
+jarvis doctor --live            # model, skills, hotkey, daemon, plus a real round trip
 jarvis on                       # open the 60/40 split; Ctrl+Alt+J toggles from then on
-jarvis startup enable           # optional: keep the hotkey alive from sign-in
 ```
 
 ## Commands
@@ -27,6 +43,7 @@ jarvis startup enable           # optional: keep the hotkey alive from sign-in
 | `jarvis chat` | Terminal conversation |
 | `jarvis evolve "..."` | Build a new skill even if an existing trigger matches |
 | `jarvis skills -v` | Installed skills and their triggers |
+| `jarvis setup [--keys-only] [--show]` | Interactive first run: keys, model, permissions |
 | `jarvis doctor [--live]` | Health check |
 | `jarvis config [--set k=v] [--unset k]` | Show or change settings |
 | `jarvis permissions [cap] [allow\|deny\|ask]` | Show or change what JARVIS may do on your PC |
@@ -429,10 +446,16 @@ Both cloud tiers are free (no card); their limits stack, and Ollama covers offli
 Add whichever keys you want (each is pasted by you and DPAPI-encrypted):
 
 ```powershell
-jarvis setkey groq       # free key: console.groq.com
-jarvis setkey gemini     # free key: aistudio.google.com/apikey
-jarvis doctor            # shows the chain and which provider the next call uses
+jarvis setup --keys-only  # paste each key and check it with a real call before moving on
+jarvis setkey groq        # or one at a time: free key at console.groq.com
+jarvis setkey gemini      # free key at aistudio.google.com/apikey
+jarvis doctor --live      # shows the chain and which provider the next call actually uses
 ```
+
+Prefer `jarvis setup` for a new key: `setkey` only stores it, while setup **verifies it with a real
+request**. A revoked key is otherwise indistinguishable from a good one — `doctor` ticks it because a key
+is present, and every request silently falls through to the next provider. An environment variable
+(`GROQ_API_KEY`) always wins over a stored key; setup warns when one is shadowing what you just pasted.
 
 Reorder or pin any time: `jarvis config --set llm.fallback_order=[gemini,groq,ollama]`, or set one model with
 `jarvis config --set llm.gemini.model=gemini-3.5-flash`. **Privacy:** free cloud tiers generally train on your

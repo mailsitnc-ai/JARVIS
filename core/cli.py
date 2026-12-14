@@ -1090,6 +1090,19 @@ def cmd_lessons(args) -> int:
     return 0
 
 
+def cmd_setup(args) -> int:
+    """`jarvis setup` - the interactive first run. The real work is in core.setup_wizard."""
+    from .setup_wizard import SetupWizard
+
+    wizard = SetupWizard(show_keys=args.show, assume_no=args.defaults)
+    if args.keys_only:
+        wizard.out("JARVIS setup - API keys only.\n")
+        wizard.step_keys()
+        wizard.summarise()
+        return 1 if wizard.result.problems else 0
+    return wizard.run()
+
+
 def _key_problem(key: str) -> str | None:
     """Why a pasted key looks invalid, or None if it's plausible. Catches the Ctrl+V (^V / \\x16) mistake."""
     if not key:
@@ -1339,6 +1352,12 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="check providers, skills, hotkey and daemon")
     doctor.add_argument("--live", action="store_true", help="also send a tiny test prompt to the LLM")
     doctor.set_defaults(func=cmd_doctor)
+
+    setup = sub.add_parser("setup", help="interactive first-run setup: keys, model, permissions")
+    setup.add_argument("--show", action="store_true", help="paste keys visibly (if hidden paste won't work)")
+    setup.add_argument("--keys-only", action="store_true", help="just the API key questions")
+    setup.add_argument("--defaults", action="store_true", help="answer every optional question 'no'")
+    setup.set_defaults(func=cmd_setup)
 
     setkey = sub.add_parser("setkey", help="store an API key (encrypted, never changes provider selection)")
     setkey.add_argument("provider", nargs="?", help="groq or gemini; leave out to be asked for each")

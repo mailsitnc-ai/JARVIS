@@ -1,7 +1,10 @@
-# JARVIS installer check. Run from PowerShell:  .\install.ps1 [-AddToPath] [-Startup]
+# JARVIS installer for Windows. Run from PowerShell:  .\install.ps1 [-AddToPath] [-Startup] [-NoSetup]
 #   -AddToPath  lets you type `jarvis` from any terminal (adds this folder to your user PATH)
 #   -Startup    starts JARVIS in the background at sign-in so Ctrl+Alt+J always works
-param([switch]$AddToPath, [switch]$Startup)
+#   -NoTests    skip the test suite
+#   -NoSetup    stop before the interactive setup (keys, model, permissions)
+# The macOS/Linux equivalent is install.sh.
+param([switch]$AddToPath, [switch]$Startup, [switch]$NoTests, [switch]$NoSetup)
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
@@ -26,9 +29,26 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-Write-Host "Running tests..."
-& $py -m unittest discover -s "$root\tests" -t "$root"
-if ($LASTEXITCODE -ne 0) { Write-Host "Tests failed." -ForegroundColor Red; exit 1 }
+if (-not $NoTests) {
+    Write-Host "Running tests (skip with -NoTests)..."
+    # Isolated data dir: the suite stores fake keys and config, and without this it writes them straight
+    # into the real %APPDATA%\JARVIS - overwriting the keys of anyone installing over an existing copy.
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("jarvis-install-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    $savedDataDir = $env:JARVIS_DATA_DIR
+    $env:JARVIS_DATA_DIR = $scratch
+    try {
+        & $py -m unittest discover -s "$root\tests" -t "$root" -q
+        $failed = $LASTEXITCODE -ne 0
+    } finally {
+        $env:JARVIS_DATA_DIR = $savedDataDir
+        Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
+    }
+    if ($failed) {
+        Write-Host "Tests failed. Please open an issue with the output above rather than running a broken copy." -ForegroundColor Red
+        exit 1
+    }
+}
 
 if ($AddToPath) {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -39,8 +59,17 @@ if ($AddToPath) {
 }
 if ($Startup) { & "$root\jarvis.cmd" startup enable }
 
+if (-not $NoSetup) {
+    Write-Host ""
+    Write-Host "Starting setup - it will ask you to paste your API keys (both are free, no card)." -ForegroundColor Cyan
+    Write-Host ""
+    & $py "$root\jarvis.py" setup
+    exit $LASTEXITCODE
+}
+
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
+Write-Host "  jarvis setup            paste your API keys and choose what JARVIS may do"
 Write-Host "  winget install -e --id Ollama.Ollama --scope user     local AI runtime (free, offline)"
 Write-Host "  ollama pull qwen2.5-coder:0.5b-instruct-q8_0         the local model, 531 MB"
 Write-Host "  jarvis doctor --live    check everything end to end"
