@@ -193,6 +193,10 @@ class HomeScreenTests(IsolatedCase):
     def test_the_icons_android_insists_on_are_there(self):
         """Chrome refuses to install an app without a 192px AND a 512px icon - and it only says
         "this app cannot be installed", never why."""
+        try:
+            import cv2, numpy  # noqa: F401
+        except ImportError:
+            self.skipTest("the icon is drawn with cv2+numpy, which are optional extras")
         manifest = json.loads(get(f"{self.base}/manifest.webmanifest?k=test-secret")[1])
         sizes = {icon["sizes"] for icon in manifest["icons"]}
         self.assertIn("192x192", sizes)

@@ -73,6 +73,10 @@ class SmokeRunTests(unittest.TestCase):
         self.assertTrue(ok)
 
     def test_long_running_app_counts_as_started(self):
+        try:
+            import tkinter  # noqa: F401  (turtle is a tkinter program)
+        except ImportError:
+            self.skipTest("turtle needs tkinter, which is an optional extra on this platform")
         ok, _err = self.wf._smoke_run("import turtle, time\ntime.sleep(10)\n")  # GUI marker -> 3s timeout
         self.assertTrue(ok)
 

@@ -36,7 +36,10 @@ class GatingTests(IsolatedCase):
 
 class FingerCountTests(unittest.TestCase):
     def test_blank_and_empty_frames_are_zero(self):
-        import cv2
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("cv2 is an optional extra and is not installed")
         import numpy as np
         from core.gestures import count_fingers
         self.assertEqual(count_fingers(np.zeros((200, 200, 3), np.uint8), cv2, np), 0)

@@ -45,7 +45,10 @@ class SpeakableTests(unittest.TestCase):
 
 class SegmenterTests(unittest.TestCase):
     def test_finds_an_utterance_between_silences(self):
-        import numpy as np
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is an optional extra and is not installed")
         from core.voice import BLOCK, RATE, Segmenter
         rng = np.random.default_rng(1)
         quiet = (rng.standard_normal(RATE) * 0.002).astype(np.float32)
@@ -61,7 +64,10 @@ class SegmenterTests(unittest.TestCase):
         self.assertGreater(got[0], 1.1)
 
     def test_silence_and_noise_make_nothing(self):
-        import numpy as np
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is an optional extra and is not installed")
         from core.voice import BLOCK, RATE, Segmenter
         rng = np.random.default_rng(2)
         stream = (rng.standard_normal(RATE * 5) * 0.003).astype(np.float32)
