@@ -60,6 +60,10 @@ DEFAULTS: dict[str, Any] = {
             "chat": [],      # conversation, understanding, the agent's next step
             "coder": [],     # drafting, repairing and self-editing code
             "memory": [],    # the half-hourly consolidation pass
+            # Writes what a new skill must answer, having never seen the code. Worth pointing at a
+            # DIFFERENT model from `coder` when you have one: the whole value of this call is that it was
+            # not the thing being marked. Same model is still better than no second opinion.
+            "checker": [],
         },
         "groq": {
             "model": "openai/gpt-oss-120b",
@@ -97,6 +101,9 @@ DEFAULTS: dict[str, Any] = {
         "sandbox_memory_mb": 256,
         # Evolved skills may not delete files, eval/exec, use ctypes or shell=True unless this is on.
         "allow_risky_calls": False,
+        # A draft must also ANSWER correctly, against expectations written by a call that never sees it.
+        # Costs one model call and one sandbox run per build. Off, the forge only checks that it runs.
+        "check_answers": True,
     },
     "window": {
         "hotkey": "ctrl+shift+j",          # bring the interface to the front

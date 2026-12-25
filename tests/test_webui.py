@@ -192,9 +192,11 @@ class DeskTests(unittest.TestCase):
             desk.feed.push("step", text="x")  # must not hang
         self.assertTrue(True)
 
-    def test_the_four_lights_are_reported(self):
+    def test_the_five_lights_are_reported(self):
         names = [row["name"] for row in webui.Desk(lambda t: "x").systems()]
-        self.assertEqual(names, ["AI", "Voice", "Memory", "Cloud"])
+        # Evolution joined them: the loop that changes JARVIS had no light of its own, so the only
+        # way to know whether it was allowed to act today was to ask it in a terminal.
+        self.assertEqual(names, ["AI", "Voice", "Memory", "Cloud", "Evolution"])
 
 
 class ServedTests(unittest.TestCase):

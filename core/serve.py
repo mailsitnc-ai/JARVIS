@@ -278,11 +278,17 @@ class Headless:
             pass
 
     def summon(self) -> None:
-        """Ctrl+Shift+J. Bring the interface up - or back, if it was closed."""
+        """Ctrl+Shift+J. Bring the interface up - or back, if it was closed.
+
+        When it is already open this only raises the window: the page is not reloaded, so nothing in
+        it knows it has just been summoned and no amount of animation in the page would ever play.
+        Hence the push - it is the only way the page finds out that the hotkey was pressed.
+        """
         alive = self.viewer is not None and self.viewer.poll() is None
         pid = self.viewer.pid if alive else self.viewer_pid()
         if pid and self.front(pid):
             self.watch_over(pid)
+            _push("summoned")
             return
         self.desk_open()
 
@@ -488,6 +494,13 @@ class Headless:
             agenda.start(self.jarvis, emit=lambda text: _push("event", text=f"\U0001f4cb {text}"))
         except Exception as exc:
             log.warning("agenda unavailable: %s", exc)
+        try:
+            from core import waking
+
+            waking.started()      # a fresh JARVIS owes the long greeting
+            waking.start()
+        except Exception as exc:
+            log.warning("waking mark unavailable: %s", exc)
         try:
             from core.evolution import maintenance
 

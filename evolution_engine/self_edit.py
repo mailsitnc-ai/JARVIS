@@ -74,6 +74,14 @@ class SelfEditor:
                     out.append(rel)
         return out
 
+    def pick(self, request: str) -> str | None:
+        """Which one of my files this change is about, without touching anything.
+
+        The evolution loop needs this before the edit, not after: a patch goes on probation against the
+        source it replaced, and "the source it replaced" has to be read while it is still there.
+        """
+        return self._pick_file(request)
+
     def _pick_file(self, request: str) -> str | None:
         files = self.targets()
         low = request.lower()
@@ -146,8 +154,15 @@ class SelfEditor:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()
         return False, "\n".join(tail[-6:]) or "tests failed"
 
-    def edit(self, request: str) -> SelfEditResult:
-        rel = self._pick_file(request)
+    def edit(self, request: str, rel: str | None = None) -> SelfEditResult:
+        """Rewrite one file for `request`. `rel` pins which one instead of working it out again.
+
+        Pinning matters to a caller that has to keep the old version: choosing the file can involve asking
+        a model, so two calls about the same change can legitimately land on two different files. A patch
+        whose "version before" belongs to a file that was not the one edited is a patch that cannot be
+        rolled back, and it would look perfectly fine until the day it needed to be.
+        """
+        rel = rel or self._pick_file(request)
         if not rel:
             return SelfEditResult(False, "I couldn't work out which of my files to change. Name the file, "
                                          "e.g. 'rewrite your core/understand.py to ...'.")

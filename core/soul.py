@@ -45,13 +45,17 @@ FILES = ("soul", "identity", "user", "memory", "habits")
 _ON_DISK = {name: name.upper() + ".md" for name in FILES}
 _HEADING = {"soul": "WHO YOU ARE", "identity": "IDENTITY", "user": "THE USER",
             "memory": "WHAT YOU KNOW ABOUT HIM", "abilities": "WHAT YOU CAN ALREADY DO",
-            "habits": "HOW YOU WORK"}
+            "aims": "WHAT YOU ARE TRYING TO BECOME", "habits": "HOW YOU WORK"}
 
 # What reaches the model, most defining first. "abilities" is not a file - it is counted from the live
 # registry each time (see abilities()), and it sits before HABITS because a JARVIS that has forgotten it
 # can build things refuses work it could have done in thirty seconds, which is worse than being told the
 # rails twice.
-ORDER = ("soul", "identity", "user", "memory", "abilities", "habits")
+# "aims" is the charter (core/evolution/charter.py): what JARVIS has concluded it should get better at,
+# from its own record of how he uses it. Generated, never stored here, for the same reason as abilities -
+# a copy of a thing that changes itself goes stale and is then worse than nothing. It sits after what it
+# can do and before how it works, because an aim is a thing to be rather than a rule to follow.
+ORDER = ("soul", "identity", "user", "memory", "abilities", "aims", "habits")
 
 BOOTSTRAP = "BOOTSTRAP.md"   # only present on a fresh install; the ritual deletes it when it's done
 
@@ -307,6 +311,16 @@ def abilities(registry=None, budget: int = 520) -> str:
     return line + listed
 
 
+def _aims() -> str:
+    """The charter, if there is one. Never lets a missing or broken charter cost JARVIS its persona."""
+    try:
+        from .evolution import charter
+
+        return charter.sentence()
+    except Exception:
+        return ""
+
+
 def prompt(budget: int = BUDGET) -> str:
     """The persona block for the system prompt, or "" when there is nothing on disk to say.
 
@@ -322,7 +336,12 @@ def prompt(budget: int = BUDGET) -> str:
         if ritual:
             pieces.append(("YOU HAVE JUST WOKEN UP - DO THIS FIRST", ritual[:max(400, budget // 2)]))
     for name in ORDER:
-        body = abilities() if name == "abilities" else _strip_heading(read(name))
+        if name == "abilities":
+            body = abilities()
+        elif name == "aims":
+            body = _aims()
+        else:
+            body = _strip_heading(read(name))
         if body:
             pieces.append((_HEADING[name], body))
 

@@ -5,7 +5,23 @@
 <title>JARVIS</title>
 <link rel="stylesheet" href="/app.css?k=__SECRET__">
 </head>
-<body>
+<body class="arriving">
+
+<!-- the startup sequence: the long one after the machine has been away, the short one otherwise -->
+<div id="boot" class="boot">
+  <div class="bootmark">
+    <span class="bootname">J.A.R.V.I.S</span>
+    <span class="bootsub">JUST A RATHER VERY INTELLIGENT SYSTEM</span>
+  </div>
+  <ol class="bootlines" id="bootlines">
+    <li data-for="AI">COGNITION</li>
+    <li data-for="Voice">VOICE</li>
+    <li data-for="Memory">MEMORY</li>
+    <li data-for="Cloud">UPLINK</li>
+    <li data-for="Evolution">EVOLUTION</li>
+  </ol>
+  <div class="bootbar"><i id="bootfill"></i></div>
+</div>
 
 <header id="top">
   <div class="edge left">
@@ -16,7 +32,7 @@
     <div class="core" id="crestcore"></div>
   </div>
   <div class="edge right">
-    <span class="count" id="ready">0/4</span>
+    <span class="count" id="ready">0/5</span>
     <span class="tiny">SYSTEMS READY</span>
   </div>
 </header>

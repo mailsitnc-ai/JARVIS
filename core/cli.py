@@ -600,8 +600,8 @@ def cmd_evolution(args) -> int:
     """The closed loop: what it has measured, what it has changed, and how far it is trusted."""
     import time as _time
 
-    from .evolution import (bench, cases, genome, goals, ledger, probation, proposals,
-                            soak as soak_mod, telemetry, trust)
+    from .evolution import (bench, cases, charter, genome, goals, ideas, ledger, probation, proposals,
+                            service, soak as soak_mod, telemetry, trust)
 
     action = (args.action or "status").lower()
     rest = list(args.rest or [])
@@ -623,6 +623,119 @@ def cmd_evolution(args) -> int:
         if rest:
             trust.allow_patches(rest[0].lower() in ("on", "yes", "true", "1"))
         print(f"Changing my own source: {'allowed' if trust.patches_allowed() else 'needs a yes each time'}")
+        return 0
+    if action == "bootstrap":
+        if rest:
+            trust.allow_bootstrap(rest[0].lower() in ("on", "yes", "true", "1"))
+        on = trust.bootstrapping()
+        print("Starting without being asked: "
+              + ("on - an unproven kind may apply one change at a time, watched, and loses the licence "
+                 "the moment one is rolled back" if on else
+                 "off - the first changes of every kind wait for you"))
+        for kind in trust.BOOTSTRAP_KINDS:
+            ok, why = trust.provisional(kind)
+            print(f"  {kind:<8} {'yes' if ok else 'no ':<4} {why[:74]}")
+        return 0
+    if action in ("charter", "aims"):
+        if rest and rest[0] in ("review", "think"):
+            outcome = charter.review()
+            for aim in outcome["taken"]:
+                print(f"  took on: {aim}")
+            for aim in outcome["dropped"]:
+                print(f"  dropped: {aim}")
+            if not outcome["taken"] and not outcome["dropped"]:
+                print("  Nothing changed - the aims it has are still the right ones.")
+        rows = charter.aims()
+        if not rows:
+            print("No aims yet. It works these out for itself from what you keep asking about, where it "
+                  "serves you worst, and what it has never managed.")
+            waiting = charter.candidates()
+            if waiting:
+                print(f"\n  {len(waiting)} candidate(s) on the evidence so far "
+                      f"- jarvis evolution charter review")
+                for row in waiting[:3]:
+                    print(f"    - {row['aim'][:68]}")
+            return 0
+        print("What it is trying to become. Its own conclusions, from its own record:\n")
+        for row in rows:
+            print(f"  {row['aim']}")
+            print(f"      because {row['because'][:84]}")
+            print(f"      from {row['from']}; {row.get('served', 0)} thing(s) done toward it")
+        print("\n  These reorder what it works on, and they go into every prompt. They do not grant it "
+              "any permission.")
+        return 0
+    if action == "inventing":
+        if rest:
+            trust.allow_inventing(rest[0].lower() in ("on", "yes", "true", "1"))
+        print("Building things you didn't ask for: "
+              + ("allowed - it still has to earn the licence like any other kind"
+                 if trust.inventing_allowed() else "off (the ideas are still noticed and listed)"))
+        return 0
+    if action == "service":
+        reading = service.reading()
+        baseline = service.load_baseline()
+        if not reading["turns"]:
+            print("Nothing has been asked yet, so there is nothing to say about how well it went.")
+            return 0
+        print(f"How well I served you: {reading['score']:.2f} over {reading['turns']} turn(s) "
+              f"in the last {service.WINDOW:.0f} days")
+        if not reading["enough"]:
+            print(f"  NOT ENOUGH TO JUDGE - {reading['why']}.")
+            print("  Nothing will act on this number until there is enough of it.")
+        if reading.get("suspect"):
+            print(f"  SUSPECT - {reading['suspect_why']}.")
+            print("  A clean score earned by not being used is not a good fortnight, so this one is not "
+                  "being banked.")
+        else:
+            print(f"  use: {reading['use']['why']}")
+        gone = service.abandoned()
+        if gone:
+            print("\n  stopped using, while everything else held up:")
+            for row in gone:
+                print(f"    {row['skill']:<22} {row['was']} -> {row['now']}")
+        if baseline:
+            ok, why = service.accept(reading, baseline)
+            print(f"  baseline {baseline['score']:.2f} over {len(baseline.get('history') or [])} "
+                  f"reading(s)   {'ok' if ok else 'FALLEN'}: {why}")
+        if reading["by_skill_turns"]:
+            print(f"  a skill answered {reading['by_skill_turns']} of those, and you corrected it "
+                  f"{reading['misrouted']} time(s) ({reading['misroute_rate']:.0%}) - the closest "
+                  f"thing there is to a wrong-skill rate")
+        print("\n  what went wrong, and what each costs the score:")
+        for name, count in reading["counts"].items():
+            print(f"    {name:<10} {count:>4}  ({reading['rates'][name]:.0%} of turns, "
+                  f"weight {service.COST[name]})")
+        rows = service.by_skill()
+        if rows:
+            print("\n  where it came from:")
+            for row in rows[:8]:
+                print(f"    {row['skill']:<22} {row['turns']:>3} turns  {row['corrected']} corrected  "
+                      f"{row['crashed']} crashed  trouble {row['trouble']:.0%}")
+        asks = service.worst_asks()
+        if asks:
+            print("\n  the ones you corrected:")
+            for ask in asks:
+                print(f"    - {ask[:80]}")
+        return 0
+    if action == "ideas":
+        if rest and rest[0] in ("look", "refresh"):
+            fresh = ideas.refresh()
+            print(f"Noticed {len(fresh)} new thing(s) about how you work." if fresh
+                  else "Nothing new - no pattern has happened often enough, on enough days, yet.")
+        rows = ideas.remembered()
+        if not rows:
+            print("No ideas yet. They come from the same skills run back to back on several days, or "
+                  "the same kind of question asked over and over with no skill for it.")
+            print(f"  (the bar is {ideas.TIMES} times across {ideas.SPREAD_DAYS} separate days)")
+            return 0
+        print("Things it worked out about how you use it, without being told:\n")
+        for row in rows[-12:]:
+            print(f"  {row['kind']:<7} {row['subject'][:40]:<42} {row['times']}x on {row['days']} day(s)")
+            print(f"          {str(row.get('why') or '')[:86]}")
+        print("\n  "
+              + ("inventing is on - these can build themselves once 'invent' has earned its licence"
+                 if trust.inventing_allowed() else
+                 "inventing is off - jarvis evolution inventing on, or approve them one at a time"))
         return 0
     if action == "stop":
         print("Stopped. Nothing will change itself until: jarvis evolution resume"
@@ -792,6 +905,15 @@ def cmd_evolution(args) -> int:
               + (f", learned {baseline['learned_score']:.2f}" if baseline.get("learned_score") is not None else ""))
     else:
         print("Benchmark: never run - jarvis evolution benchmark --save")
+    served = service.reading()
+    if served["turns"]:
+        print(f"Served you: {served['score']:.2f} over {served['turns']} turn(s)"
+              + ("" if served["enough"] else "  [too few turns to believe yet]")
+              + (f", baseline {service.load_baseline()['score']:.2f}"
+                 if service.load_baseline() else ""))
+    else:
+        print("Served you: nothing asked yet - this is the measure that is about being useful, "
+              "rather than about the forge being correct")
     trusted = [r["kind"] for r in trust.summary() if r["trusted"]]
     print(f"Trusted to act on its own: {', '.join(trusted) if trusted else 'nothing yet'}")
     waiting = proposals.pending()
@@ -807,8 +929,18 @@ def cmd_evolution(args) -> int:
     open_goals = goals.open_goals()
     if open_goals:
         print("Keeps going wrong: " + ", ".join(g["title"][:28] for g in open_goals[:3]))
+    open_aims = charter.aims()
+    if open_aims:
+        print("Trying to become: " + "; ".join(a["aim"][:34] for a in open_aims))
+    noticed = ideas.remembered()
+    if noticed:
+        print("Noticed about how you work: " + ", ".join(r["subject"][:24] for r in noticed[-3:]))
     rules = genome.adopted()
     print(f"Learned benchmark tasks: {len(cases.tasks())}   forge rules proved: {len(rules)}")
+    print("Ceilings: "
+          + ("own source YES" if trust.patches_allowed() else "own source no")
+          + ("   inventing YES" if trust.inventing_allowed() else "   inventing no")
+          + ("   cold start YES" if trust.bootstrapping() else "   cold start no"))
     return 0
 
 
@@ -1437,7 +1569,9 @@ def build_parser() -> argparse.ArgumentParser:
     evo.add_argument("action", nargs="?", default="status",
                      help="status | list | approve <id> | reject <id> | maintain | goals | "
                           "genome [try] | benchmark [--save] | soak [days] | trust | mode <m> | "
-                          "patches on|off | telemetry | probation | cases | ledger [n] | stop | resume")
+                          "service | ideas [look] | charter [review] | patches on|off | "
+                          "inventing on|off | bootstrap on|off | "
+                          "telemetry | probation | cases | ledger [n] | stop | resume")
     evo.add_argument("rest", nargs="*")
     # Declared, not sniffed out of `rest`: argparse treats a leading -- as an option and refuses the
     # whole command before cmd_evolution ever runs.

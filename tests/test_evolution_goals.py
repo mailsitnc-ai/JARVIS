@@ -47,16 +47,22 @@ class GoalTests(IsolatedCase):
         goals.refresh()
         self.assertEqual(len(goals._load()), 1)
 
-    def test_the_ladder_is_repair_then_rebuild_then_ask(self):
+    def test_the_ladder_is_repair_then_rebuild_then_patch_then_ask(self):
+        """Four rungs, cheapest first, and the one that can reach JARVIS's own code third.
+
+        The order is the whole safety argument for that rung existing: by the time it is reached, the two
+        answers that only touch a skill have both been tried on this exact weakness and both failed.
+        """
         self.keeps_failing()
         goals.refresh()
         hands = Hands()
         steps = []
-        for _ in range(3):
+        for _ in range(4):
             steps.append(goals.pursue(hands, budget=1)[0])
         self.assertIn("queued a repair", steps[0])
         self.assertIn("Rebuilt", steps[1])
-        self.assertIn("run out of ideas", steps[2])
+        self.assertIn("my own source", steps[2])
+        self.assertIn("run out of ideas", steps[3])
 
     def test_a_rebuild_retires_the_old_one_first(self):
         """So the forge cannot be anchored by a design that was wrong from the first draft."""
@@ -189,9 +195,18 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(os.environ.get("JARVIS_DATA_DIR"), before)
         self.assertGreater(clock.now(), 1_700_000_000)
 
-    def test_there_are_eight_invariants_and_they_are_named(self):
-        self.assertEqual(len(soak.INVARIANTS), 8)
+    def test_every_invariant_is_named(self):
+        """Thirteen: the original eight, two for the lifted ceilings, and three for the newer freedoms.
+
+        A count is pinned here on purpose. Adding a thing the loop may do and forgetting to add the rule
+        that bounds it is the failure this test exists to make noisy.
+        """
+        self.assertEqual(len(soak.INVARIANTS), 13)
         self.assertTrue(all(isinstance(name, str) and name for name in soak.INVARIANTS))
+        for expected in ("no patch while patches are off", "nothing invented while inventing is off",
+                         "a thin reading is never believed", "an unproven kind tries one at a time",
+                         "the charter stays small"):
+            self.assertIn(expected, soak.INVARIANTS)
 
     @unittest.skipUnless(os.environ.get("JARVIS_SLOW_TESTS"), "set JARVIS_SLOW_TESTS=1 for the long soak")
     def test_six_weeks_across_several_seeds(self):

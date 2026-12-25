@@ -50,7 +50,9 @@ def _save(data: dict) -> None:
     try:
         path().parent.mkdir(parents=True, exist_ok=True)
         tmp = path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+        # Written once per skill run, so the same rule as service.py: no indent, because indent costs
+        # json's C encoder and this is on the path of every reply.
+        tmp.write_text(json.dumps(data, default=str), encoding="utf-8")
         tmp.replace(path())
     except OSError:
         pass

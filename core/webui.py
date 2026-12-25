@@ -288,6 +288,22 @@ class Desk:
                         "ok": linked, "detail": cloudlink.address() or "no cloud address"})
         except Exception:
             out.append({"name": "Cloud", "state": "Local only", "ok": False, "detail": ""})
+        try:
+            # The loop that changes JARVIS deserves a light of its own: until now the only way to
+            # know whether it was allowed to act today was to ask it in a terminal.
+            from core.evolution import trust
+
+            if trust.stopped():
+                out.append({"name": "Evolution", "state": "Stopped", "ok": False,
+                            "detail": "jarvis evolution resume"})
+            else:
+                how = trust.mode()
+                can = [r["kind"] for r in trust.summary() if r["trusted"]]
+                out.append({"name": "Evolution", "state": how.title(), "ok": how != "off",
+                            "detail": ("may act on its own: " + ", ".join(can)) if can
+                                      else "proposing only - nothing trusted yet"})
+        except Exception:
+            out.append({"name": "Evolution", "state": "Off", "ok": False, "detail": ""})
         return out
 
     def awareness(self, platform) -> list[dict]:
@@ -417,9 +433,21 @@ class Server:
                     return self._send(403, "Not for this device.")
                 if route in ("/", "/index.html"):
                     return self._send(200, page(secret), "text/html; charset=utf-8")
+                if route == "/mini":
+                    # The little always-on-top reactor that stands in for the panel while it is away.
+                    body = (WEB / "mini.html").read_text()
+                    return self._send(200, body, "text/html; charset=utf-8")
                 if route in ("/app.js", "/app.css"):
                     kind = "application/javascript" if route.endswith(".js") else "text/css"
                     return self._send(200, (WEB / route.lstrip("/")).read_text(), kind)
+                if route == "/greeting":
+                    # Asked once per page load, and answering it CONSUMES the long greeting - which is
+                    # why it is its own route and not a field on /state, which is polled every four
+                    # seconds and would eat it before the page had drawn a single frame.
+                    from core import waking
+
+                    return self._send(200, json.dumps({"greeting": waking.greeting()}),
+                                      "application/json")
                 if route == "/state":
                     return self._send(200, json.dumps(desk.state()), "application/json")
                 if route == "/events":

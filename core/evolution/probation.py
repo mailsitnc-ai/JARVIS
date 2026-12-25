@@ -53,15 +53,23 @@ def watching() -> list[dict]:
 
 
 def start(kind: str, skill: str, *, before: dict | None = None, previous_code: str = "",
-          why: str = "", now: float | None = None) -> dict:
-    """Put a change under watch. `before` is the health of what it replaced, if there was anything."""
+          why: str = "", runs_at_start: int | None = None, now: float | None = None) -> dict:
+    """Put a change under watch. `before` is the health of what it replaced, if there was anything.
+
+    `runs_at_start` is normally read straight off `before`, because the counter that will be read again
+    later is the same one. A patch to JARVIS's own source is the exception: its "before" is a fortnight of
+    turns while its "after" is counted from the restart, so the two are on different counters and the
+    start has to be stated as zero rather than inferred.
+    """
     now = clock.now() if now is None else float(now)
     # The seconds are not enough: two changes to one skill inside the same second collide, and then
     # one of them can never be settled because settle() finds the wrong row. The soak hit this in a
     # simulated hour; a real machine hits it whenever a repair follows a build quickly.
     entry = {"id": f"{skill}-{int(now)}-{uuid.uuid4().hex[:4]}", "kind": str(kind), "skill": str(skill),
              "started": now, "state": "watching", "why": str(why)[:300],
-             "before": dict(before or {}), "runs_at_start": int((before or {}).get("runs") or 0),
+             "before": dict(before or {}),
+             "runs_at_start": int((before or {}).get("runs") or 0) if runs_at_start is None
+                              else max(0, int(runs_at_start)),
              "previous_code": previous_code or ""}
     rows = [r for r in _load() if not (r.get("skill") == skill and r.get("state") == "watching")]
     rows.append(entry)

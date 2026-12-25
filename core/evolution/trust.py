@@ -15,8 +15,29 @@ Four modes, and a stop that overrides all of them:
     earned   propose, until a kind has earned its licence - then that kind applies itself  (default)
     auto     every kind in scope applies itself
 
-Patches to JARVIS's own source always need a separate yes, in any mode, because the thing being changed
-is the thing doing the changing.
+`earned` had a hole in it that made the whole loop depend on a person: a kind earns its licence by
+surviving probation, surviving probation requires having been applied, and being applied required the
+licence. Nothing could ever start, so the first five changes of every kind had to be approved by hand -
+and "self-evolving, once you approve the first five" is not the thing it says on the tin.
+
+So there is a **provisional licence**. While a kind has no history and nothing against it, it may apply
+changes one at a time, each one watched, and a single rollback takes the licence away for FORGIVE days.
+One at a time is what makes that safe: there is never more than one unproven change of a kind in flight,
+so a bad afternoon costs one skill rather than five.
+
+It is only honest because of the checker (`evolution_engine/checker.py`). What a person was really doing
+in those five approvals was judging whether the thing was *right* - and until something else could judge
+that, taking them out of the loop would have been removing the only check rather than replacing it.
+
+Two kinds are held back further than the modes alone would hold them, each behind its own switch:
+
+    patch    changing JARVIS's own source. Always a separate yes, in any mode, because the thing being
+             changed is the thing doing the changing.
+    invent   building a capability you never asked for in words, inferred from how you use it. The
+             discipline that kept /skills free of junk was "only what was asked for and refused", and
+             lifting it should be a decision somebody made rather than something that drifted in.
+
+Both still have to earn their licence on top of that, like every other kind.
 """
 from __future__ import annotations
 
@@ -29,7 +50,13 @@ from . import clock
 MODES = ("off", "propose", "earned", "auto")
 EARN = 5             # changes of a kind that must survive probation before it is trusted
 FORGIVE = 30.0       # days after a rollback before that kind can start earning again
-KINDS = ("skill", "repair", "retire", "guideline", "patch")
+KINDS = ("skill", "repair", "retire", "guideline", "invent", "patch")
+
+# Kinds that may bootstrap their own licence, one change at a time. Deliberately the cheap, undoable
+# ones: a skill that was built from nothing can be deleted and a repair can be put back. The two behind
+# their own switches are not here, and neither is `retire`, because retiring is a guess about what he
+# stopped wanting and a wrong guess there is not visible until he looks for the thing.
+BOOTSTRAP_KINDS = ("skill", "repair")
 
 
 def _state_path() -> Path:
@@ -87,6 +114,70 @@ def allow_patches(on: bool) -> bool:
     from . import ledger
 
     ledger.log("patches_allowed", on=bool(on))
+    return bool(on)
+
+
+def bootstrapping() -> bool:
+    """May a kind with no history apply one change at a time to earn its first survivals?"""
+    return bool(_state().get("bootstrap", True))
+
+
+def allow_bootstrap(on: bool) -> bool:
+    _write({**_state(), "bootstrap": bool(on)})
+    from . import ledger
+
+    ledger.log("bootstrap_allowed", on=bool(on))
+    return bool(on)
+
+
+def in_flight(kind: str) -> int:
+    """Unsettled changes of this kind. Provisional authority is for one at a time, and this is the one."""
+    from . import probation
+
+    return sum(1 for row in probation.watching() if row.get("kind") == kind)
+
+
+def provisional(kind: str, now: float | None = None) -> tuple[bool, str]:
+    """May this kind apply a change on a provisional licence? (verdict, why)
+
+    Three conditions, all of them necessary. The kind must be one of the cheap undoable ones; it must
+    have nothing against it, because a rollback is exactly the evidence this licence is not warranted;
+    and there must be nothing of its kind already being watched, which is what keeps a bad run to one
+    change instead of a morning's worth.
+    """
+    now = clock.now() if now is None else float(now)
+    if not bootstrapping():
+        return False, "bootstrapping is off"
+    if kind not in BOOTSTRAP_KINDS:
+        return False, f"'{kind}' is not a kind that may bootstrap itself"
+    row = record(kind)
+    if row["last_rollback"] and now - row["last_rollback"] < FORGIVE * 86400:
+        return False, f"'{kind}' had a change rolled back; it waits {FORGIVE:.0f} days"
+    if row["survived"] >= EARN:
+        return False, f"'{kind}' has earned its licence outright"
+    waiting = in_flight(kind)
+    if waiting:
+        return False, (f"one '{kind}' change is already being watched - provisional means one at a time, "
+                       f"so this waits for that verdict")
+    return True, (f"provisional: '{kind}' has {row['survived']} of {EARN} survivals and nothing against "
+                  f"it, so it may try one more, watched")
+
+
+def inventing_allowed() -> bool:
+    return bool(_state().get("inventing"))
+
+
+def allow_inventing(on: bool) -> bool:
+    """Let it build things you never asked for, inferred from how you use it.
+
+    Off, the ideas are still noticed and still listed - they just wait for you. That is deliberate: the
+    noticing is useful on its own, and silence would make the switch look like it turns the thinking off
+    rather than the building.
+    """
+    _write({**_state(), "inventing": bool(on)})
+    from . import ledger
+
+    ledger.log("inventing_allowed", on=bool(on))
     return bool(on)
 
 
@@ -161,6 +252,9 @@ def may_apply(kind: str, now: float | None = None) -> tuple[bool, str]:
         return False, "evolution is off"
     if kind == "patch" and not patches_allowed():
         return False, "changing my own source always needs a separate yes (jarvis evolution patches on)"
+    if kind == "invent" and not inventing_allowed():
+        return False, ("building things you didn't ask for needs a separate yes "
+                       "(jarvis evolution inventing on)")
     if how == "propose":
         return False, "in propose mode I prepare changes and wait for you"
     if how == "auto":
@@ -171,7 +265,10 @@ def may_apply(kind: str, now: float | None = None) -> tuple[bool, str]:
     if row["last_rollback"]:
         return False, (f"'{kind}' lost its licence when a change was rolled back; "
                        f"it earns it back after {FORGIVE:.0f} days without one")
-    return False, f"'{kind}' has {row['survived']} of {EARN} survived changes so far"
+    allowed, why = provisional(kind, now)
+    if allowed:
+        return True, why
+    return False, f"'{kind}' has {row['survived']} of {EARN} survived changes so far - {why}"
 
 
 def summary(now: float | None = None) -> list[dict]:
@@ -179,5 +276,7 @@ def summary(now: float | None = None) -> list[dict]:
     for kind in KINDS:
         row = record(kind)
         ok, why = may_apply(kind, now)
-        rows.append({**row, "trusted": ok, "why": why})
+        rows.append({**row, "trusted": ok, "why": why, "in_flight": in_flight(kind),
+                     "on_licence": earned(kind, now),
+                     "provisional": ok and not earned(kind, now) and mode() == "earned"})
     return rows

@@ -5,7 +5,7 @@
   --void: #05070c;
   --deep: #070c16;
   --glass: rgba(24, 48, 82, 0.16);
-  --glassline: rgba(120, 190, 255, 0.20);
+  --glassline: rgba(132, 196, 255, 0.22);
   --ink: #dce9fb;
   --quiet: #6f88a8;
   --blue: #49b8ff;
@@ -67,13 +67,30 @@ main {
 }
 .column { display: flex; flex-direction: column; gap: 18px; min-height: 0; }
 
+/* Frosted, in the way the reference is: a pane of cold glass with the reactor's light caught in
+   its top edge and falling off down the face. The blur is doing real work here - the stage behind
+   is a live gradient, so the glass has something to actually frost - and the two shadows are the
+   difference between a panel that sits ON the room and one that floats IN it. */
 .card {
-  background: linear-gradient(160deg, rgba(46, 92, 150, .13), rgba(10, 22, 42, .17));
-  border: 1px solid var(--glassline);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(160, 215, 255, .12), 0 16px 40px rgba(0, 0, 0, .34);
-  backdrop-filter: blur(14px) saturate(120%);
+  position: relative;
+  background:
+    linear-gradient(168deg, rgba(118, 186, 255, .105) 0%, rgba(58, 108, 170, .055) 38%,
+                    rgba(10, 22, 42, .16) 100%);
+  border: 1px solid rgba(132, 196, 255, .22);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(196, 232, 255, .26),
+    inset 0 0 36px rgba(60, 130, 210, .08),
+    0 18px 44px rgba(0, 0, 0, .42);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
   display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+}
+/* the specular line along the top edge, brightest in the middle, gone at the corners */
+.card::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(190, 230, 255, .5) 42%,
+                              rgba(190, 230, 255, .5) 58%, transparent);
 }
 .card:first-child { flex: 0 1 auto; }
 /* The two on the left share the height: what is queued above, what is happening below. */
@@ -289,3 +306,98 @@ footer { height: 92px; flex: none; position: relative; display: grid; place-item
 .choices .no { color: #ffb4b4; background: rgba(255, 107, 107, .12);
                border-color: rgba(255, 107, 107, .35); }
 .choices .no:hover { background: rgba(255, 107, 107, .22); }
+
+/* ---- the startup sequence ------------------------------------------------------------------
+   Two versions of the same thing. The long one is owed after the machine has been away: the
+   wordmark resolves out of wide letter-spacing, the systems report in one at a time, a bar fills,
+   and only then does the room appear. The short one is every other open - the room simply arrives.
+
+   Both are driven by classes on <body>, not by timers in CSS, so the sequence can be skipped the
+   moment it is clicked and nothing is left half-animated.                                        */
+
+.boot {
+  position: fixed; inset: 0; z-index: 90;
+  display: none; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
+  background:
+    radial-gradient(760px 520px at 50% 50%, rgba(18, 62, 118, .34), transparent 70%),
+    var(--void);
+  cursor: pointer;
+}
+body.booting .boot { display: flex; }
+body.booting main, body.booting header, body.booting footer { opacity: 0; }
+
+.bootmark { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.bootname {
+  font-size: 30px; font-weight: 300; color: var(--cyan);
+  letter-spacing: 1.6em; text-indent: 1.6em;        /* indent cancels the trailing gap */
+  opacity: 0;
+  animation: resolve 1000ms cubic-bezier(.16, .8, .3, 1) both;
+  text-shadow: 0 0 34px rgba(96, 200, 255, .62);
+}
+.bootsub {
+  font-size: 10px; letter-spacing: .42em; color: var(--quiet); opacity: 0;
+  animation: fadein 700ms ease 760ms both;
+}
+@keyframes resolve {
+  0%   { opacity: 0; letter-spacing: 1.6em; text-indent: 1.6em; filter: blur(7px); }
+  45%  { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; letter-spacing: .34em; text-indent: .34em; filter: blur(0); }
+}
+@keyframes fadein { to { opacity: 1; } }
+
+.bootlines {
+  list-style: none; display: flex; flex-direction: column; gap: 7px;
+  font-size: var(--label); letter-spacing: .24em; color: var(--quiet); min-width: 272px;
+}
+.bootlines li {
+  display: flex; justify-content: space-between; align-items: center; gap: 18px;
+  opacity: 0; transform: translateY(5px);
+  border-bottom: 1px solid rgba(90, 170, 255, .1); padding-bottom: 6px;
+}
+.bootlines li.up { animation: lineup 420ms ease forwards; }
+.bootlines li::after { content: attr(data-state); color: var(--blue); letter-spacing: .14em; }
+.bootlines li.ok::after { color: var(--good); }
+.bootlines li.off::after { color: var(--hot); }
+@keyframes lineup { to { opacity: 1; transform: none; } }
+
+.bootbar {
+  width: 272px; height: 2px; border-radius: 2px; overflow: hidden;
+  background: rgba(90, 170, 255, .14);
+}
+.bootbar i {
+  display: block; height: 100%; width: 0;
+  background: linear-gradient(90deg, var(--blue), var(--cyan));
+  box-shadow: 0 0 12px rgba(96, 200, 255, .8);
+  transition: width 220ms linear;
+}
+
+/* ---- the room arriving ----------------------------------------------------------------------
+   Used by BOTH sequences, which is the point: the short open is just this part on its own.      */
+body.arriving main .card { opacity: 0; }
+body.arrived .column.left  .card { animation: inleft  520ms cubic-bezier(.2, .8, .3, 1) forwards; }
+body.arrived .column.right .card { animation: inright 520ms cubic-bezier(.2, .8, .3, 1) forwards; }
+body.arrived .column .card:nth-child(2) { animation-delay: 70ms; }
+body.arrived .column .card:nth-child(3) { animation-delay: 140ms; }
+body.arrived header, body.arrived footer { animation: fadein 600ms ease 120ms both; }
+
+/* A ring that expands out of the reactor whenever the room arrives. The card slide alone was too
+   quiet to register as anything - he pressed the hotkey, the window came forward, and he reported
+   that nothing had happened. This is the part you actually see. */
+.stage::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 38vmin; height: 38vmin;
+  margin: -19vmin 0 0 -19vmin; border-radius: 50%; pointer-events: none; opacity: 0;
+  border: 1px solid rgba(150, 215, 255, .55);
+}
+body.arrived .stage::after { animation: sweep 900ms cubic-bezier(.2, .7, .3, 1) both; }
+@keyframes sweep {
+  0%   { opacity: 0; transform: scale(.18); }
+  25%  { opacity: .85; }
+  100% { opacity: 0; transform: scale(1.7); }
+}
+@keyframes inleft  { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
+@keyframes inright { from { opacity: 0; transform: translateX( 18px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .bootname, .bootsub, .bootlines li, body.arrived .card,
+  body.arrived header, body.arrived footer { animation: none !important; opacity: 1 !important; }
+}

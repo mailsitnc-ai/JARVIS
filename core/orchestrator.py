@@ -947,13 +947,19 @@ class Jarvis:
     def _watch_turn(self, request: str, answer: str, skill: str | None, route: str) -> None:
         """Let the evolution loop see one exchange go by.
 
-        Three regexes and nothing else - this runs on every single turn, and a loop that taxes every
-        request in order to watch for rare events is a loop that gets switched off.
+        Three regexes and an append to a local file - this runs on every single turn, and a loop that
+        taxes every request in order to watch for rare events is a loop that gets switched off.
+
+        The turn is also written down whether or not anything was wrong with it. Nothing else in the loop
+        records the ordinary ones, and without them it can count failures but never work out what share of
+        the day they were - which is the difference between "it crashed nine times" and "it was any use".
         """
+        crashed = bool(getattr(self, "_crashed_this_turn", False))
+        self._crashed_this_turn = False
         try:
             from .evolution import triggers
 
-            triggers.notice(request, answer, skill=skill or "", route=route,
+            triggers.notice(request, answer, skill=skill or "", route=route, crashed=crashed,
                             previous=getattr(self, "_last_turn", None))
         except Exception:
             pass        # noticing must never be the thing that breaks a reply
@@ -1038,6 +1044,9 @@ class Jarvis:
         except Exception:
             error = traceback.format_exc(limit=6)
             self._note_run(skill, request, crashed=True, answer=error, started=started_at)
+            # The turn-watcher is told at the end of the turn and cannot see in here, so the fact that
+            # something raised has to survive the journey out.
+            self._crashed_this_turn = True
         else:
             if result is None:
                 return None  # the skill deliberately declined this request

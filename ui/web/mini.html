@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>JARVIS</title>
+<style>
+  /* A hole in the screen with a reactor in it. The window itself is transparent and frameless, so
+     everything that is not drawn here is desktop - which is why there is no background anywhere and
+     why the canvas is square: a round glow in a square window with a background would be a tile. */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  /* Pinned to the viewport rather than sized as a percentage of it: a percentage is a percentage of
+     whatever the container turns out to be, and a canvas that ends up larger than the window draws
+     its centre off the edge. */
+  html, body { position: fixed; inset: 0; background: transparent; overflow: hidden; }
+  body { -webkit-user-select: none; cursor: pointer; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* the one affordance: a close dot, only while the pointer is over it */
+  #quit {
+    position: fixed; top: 6px; right: 6px; width: 17px; height: 17px; border-radius: 50%;
+    display: grid; place-items: center; opacity: 0; transition: opacity 140ms ease;
+    background: rgba(10, 18, 32, .82); border: 1px solid rgba(140, 200, 255, .3);
+    color: #9fd4ff; font: 11px/1 "SF Pro Text", -apple-system, sans-serif;
+  }
+  body:hover #quit { opacity: 1; }
+  #quit:hover { background: rgba(120, 30, 40, .85); border-color: rgba(255, 140, 140, .5); color: #ffd9d9; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="quit" title="Close JARVIS">✕</div>
+
+<script>
+const KEY = new URLSearchParams(location.search).get('k') || '';
+const c = document.getElementById('c'), g = c.getContext('2d');
+let spin = 0, heat = 0.6, want = 0.6;
+
+function fit() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', fit);
+
+/* The same reactor as the panel, reduced to what still reads at this size: a halo, a ring of cells,
+   a core, and the orbits. Fine spokes and coil detail are pointless at 120px and only make it busy. */
+function draw() {
+  const w = c.clientWidth, h = c.clientHeight;
+  const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.37;
+  g.clearRect(0, 0, w, h);
+  spin += 0.01;
+  heat += (want - heat) * 0.06;
+  const beat = 0.5 + 0.5 * Math.sin(spin * 6);
+  const hot = heat + beat * 0.08;
+
+  const halo = g.createRadialGradient(cx, cy, 0, cx, cy, R * 2.0);
+  halo.addColorStop(0, `rgba(110,195,255,${0.30 * hot})`);
+  halo.addColorStop(0.45, `rgba(26,86,160,${0.14 * hot})`);
+  halo.addColorStop(1, 'rgba(6,12,24,0)');
+  g.fillStyle = halo;
+  g.beginPath(); g.arc(cx, cy, R * 2.0, 0, Math.PI * 2); g.fill();
+
+  g.beginPath(); g.arc(cx, cy, R * 0.98, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(5,11,23,0.88)'; g.fill();
+  g.lineWidth = 1.2; g.strokeStyle = `rgba(120,195,255,${0.5 * hot})`; g.stroke();
+
+  const CELLS = 16;
+  for (let i = 0; i < CELLS; i++) {
+    const a0 = (i / CELLS) * Math.PI * 2 + spin * 0.5, a1 = a0 + (Math.PI * 2 / CELLS) * 0.62;
+    g.beginPath();
+    g.arc(cx, cy, R * 0.86, a0, a1);
+    g.lineWidth = R * 0.17;
+    g.strokeStyle = `rgba(86,170,245,${(0.30 + 0.30 * Math.sin(i * 1.7 + spin * 3)) * hot})`;
+    g.stroke();
+  }
+
+  const core = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.56);
+  core.addColorStop(0, `rgba(255,255,255,${0.95 * hot})`);
+  core.addColorStop(0.35, `rgba(170,232,255,${0.80 * hot})`);
+  core.addColorStop(1, 'rgba(40,120,200,0)');
+  g.fillStyle = core;
+  g.beginPath(); g.arc(cx, cy, R * 0.56, 0, Math.PI * 2); g.fill();
+
+  for (const o of [{ r: 1.34, s: 0.050, n: 2 }, { r: 1.58, s: -0.031, n: 1 }]) {
+    const rr = R * o.r;
+    g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2);
+    g.lineWidth = 0.7; g.strokeStyle = `rgba(130,195,255,${0.16 * hot})`; g.stroke();
+    for (let k = 0; k < o.n; k++) {
+      const a = spin * o.s * 10 + (k / o.n) * Math.PI * 2;
+      g.beginPath();
+      g.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, 2.0, 0, Math.PI * 2);
+      g.shadowBlur = 8; g.shadowColor = 'rgba(120,205,255,.9)';
+      g.fillStyle = `rgba(214,244,255,${0.9 * hot})`; g.fill(); g.shadowBlur = 0;
+    }
+  }
+  requestAnimationFrame(draw);
+}
+
+/* It brightens while JARVIS is working, so the corner of the screen tells you something is happening
+   without the panel being open - which is the whole reason this window exists. */
+function listen() {
+  try {
+    const feed = new EventSource('/events?k=' + KEY);
+    feed.onmessage = (e) => {
+      let m = {};
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      if (m.kind === 'task' || m.kind === 'event' || m.kind === 'stage') {
+        want = 1.0;
+        clearTimeout(listen.calm);
+        listen.calm = setTimeout(() => { want = 0.6; }, 2600);
+      }
+    };
+  } catch (e) { /* the glow just stays calm */ }
+}
+
+document.body.onclick = (e) => {
+  if (e.target.id === 'quit') { window.pywebview && window.pywebview.api.quit(); return; }
+  window.pywebview && window.pywebview.api.open();
+};
+
+fit(); draw(); listen();
+</script>
+</body></html>

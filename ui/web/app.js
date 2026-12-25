@@ -223,6 +223,54 @@ function dottedRun(cx, cy, from, to, step, colour) {
   }
 }
 
+/* ---- the orbits ---------------------------------------------------------------------------
+   Brahma's signature, and the one piece of it worth taking wholesale: wide concentric rings well
+   outside the housing, with a few small bodies travelling them at different rates.
+
+   It works because it is the opposite of everything inside it. The reactor is dense, bright and
+   symmetrical; this is sparse, dim and never repeats - the periods below are deliberately not
+   whole multiples of each other, so the dots drift in and out of alignment and the whole thing
+   never quite loops. Three rings, six bodies, and nothing in front of the core.                 */
+
+const ORBITS = [
+  { at: 0.95, speed: 0.055, bodies: [0, 2.3], size: 3.4 },
+  { at: 1.13, speed: -0.037, bodies: [1.1], size: 2.8 },
+  { at: 1.31, speed: 0.023, bodies: [0.6, 3.4, 5.0], size: 2.3 },
+];
+
+function orbits(cx, cy, R, heat, t) {
+  for (const o of ORBITS) {
+    const r = R * o.at;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = `rgba(130, 195, 255, ${0.17 * heat})`;
+    ctx.stroke();
+
+    for (const phase of o.bodies) {
+      const a = phase + t * o.speed;
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+
+      /* a short trail behind each one, so it reads as travelling rather than blinking */
+      const TAIL = 14;
+      for (let i = TAIL; i > 0; i--) {
+        const back = a - Math.sign(o.speed) * i * 0.013;
+        const fade = Math.pow(1 - i / TAIL, 2.4) * 0.46 * heat;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(back) * r, cy + Math.sin(back) * r, o.size * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(150, 215, 255, ${fade})`;
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, o.size, 0, Math.PI * 2);
+      ctx.shadowBlur = 10; ctx.shadowColor = 'rgba(120, 205, 255, 0.85)';
+      ctx.fillStyle = `rgba(214, 244, 255, ${0.95 * heat})`;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+}
+
 function draw() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.42;
@@ -260,6 +308,8 @@ function draw() {
   }
   ctx.restore();
 
+  orbits(cx, cy, R, heat, spin * 10);
+
   /* --- fine spokes between the housing and the dots ---------------------------------------- */
   for (let i = 0; i < 60; i++) {
     const a = (i / 60) * Math.PI * 2 + spin * 0.14, long = i % 5 === 0;
@@ -273,7 +323,11 @@ function draw() {
   }
 
   /* --- everything that never moves ---------------------------------------------------------- */
-  ctx.drawImage(plate, 0, 0, w, h);
+  /* The very first frame can run before the stage has been laid out, and a 0x0 plate makes
+     drawImage throw rather than draw nothing - which killed the whole animation loop for that
+     frame. Repaint it once the size is real, then carry on. */
+  if (plate.width !== canvas.width || plate.height !== canvas.height) fitPlate();
+  if (plate.width > 0 && plate.height > 0) ctx.drawImage(plate, 0, 0, w, h);
 
   /* --- the reactor -------------------------------------------------------------------------- */
   /* the well the coils are seated in: without it the gaps show the room behind, and the whole
@@ -591,7 +645,9 @@ function listen() {
   const stream = new EventSource('/events?k=' + KEY);
   stream.onmessage = (e) => {
     let m; try { m = JSON.parse(e.data); } catch (err) { return; }
-    if (m.kind === 'task') {
+    if (m.kind === 'summoned') {
+      summoned();
+    } else if (m.kind === 'task') {
       tasks.set(m.task.id, m.task);
       paintTasks();
       noteTask(m.task);
@@ -705,3 +761,91 @@ fit(); draw(); refresh(); listen();
 setInterval(refresh, 4000);
 setInterval(() => { if (!busy) want = Math.max(0.1, want * 0.85); }, 1200);
 $('ask').focus();
+
+/* ---- the startup sequence -------------------------------------------------------------------
+   The long one is owed after the machine has been away; every other open gets the short one. The
+   server decides which (core/waking.py) and answering CONSUMES the long one, so closing the panel
+   and opening it again gives the short version - which is what was asked for, and also the only
+   version anyone would tolerate twice.
+
+   Everything here is advisory. If the greeting cannot be fetched, or a step throws, the room
+   arrives anyway: a flourish that can stop you reaching your assistant is not a flourish.       */
+
+/* The name lands, THEN the systems report. Overlapping them read as a muddle: the wordmark was
+   still half-resolved and blurred while the first line was already claiming to be ready. */
+const BOOT_NAME = 1250;         /* ms before the first system reports in */
+const BOOT_STEP = 380;          /* ms between them after that */
+
+function roomArrives() {
+  document.body.classList.remove('booting', 'arriving');
+  document.body.classList.add('arrived');
+}
+
+/* Being summoned onto an already-open page. The window is simply raised - nothing reloads - so this
+   is the page's only way of knowing it happened, and without it the hotkey looks like it did nothing
+   at all. Replays the short arrival and gives the reactor a pulse, which is what makes it read as
+   "JARVIS is listening" rather than "a window came forward". */
+async function summoned() {
+  const body = document.body;
+  if (body.classList.contains('booting')) return;      /* the long one is already running */
+
+  /* A window is usually ALREADY open - the daemon puts one up when it starts - so the hotkey mostly
+     raises an existing page rather than loading a new one. If the greeting were only read at load,
+     the long sequence would be owed forever and never play: force-quit JARVIS, hit the hotkey, and
+     the window would simply come forward, which is exactly what it did. So ask again here. */
+  try {
+    const r = await fetch('/greeting?k=' + KEY);
+    if ((await r.json()).greeting === 'boot') return bootSequence();
+  } catch (e) { /* the sweep, then */ }
+
+  body.classList.remove('arrived');
+  void body.offsetWidth;                               /* restart the animations, not resume them */
+  body.classList.add('arrived');
+  want = 1.0;
+  clearTimeout(summoned.calm);
+  summoned.calm = setTimeout(() => { want = 0; }, 1400);
+}
+
+function skipBoot() {
+  if (!document.body.classList.contains('booting')) return;
+  roomArrives();
+}
+
+async function bootSequence() {
+  const lines = [...document.querySelectorAll('#bootlines li')];
+  const fill = $('bootfill');
+  document.body.classList.add('booting');
+  $('boot').onclick = skipBoot;          /* nobody should ever be trapped in an animation */
+
+  /* What the lines actually say comes from the real systems readout, so the sequence is a report
+     rather than a performance - if the uplink is down, the startup says so in orange. */
+  let state = {};
+  try { state = await (await fetch('/state?k=' + KEY)).json(); } catch (e) { /* report blanks */ }
+  const found = new Map((state.systems || []).map(r => [r.name, r]));
+
+  await new Promise(r => setTimeout(r, BOOT_NAME));
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!document.body.classList.contains('booting')) return;   /* clicked through */
+    const li = lines[i];
+    const row = found.get(li.dataset.for);
+    li.dataset.state = row ? String(row.state).toUpperCase() : 'READY';
+    li.classList.add('up', row && row.ok === false ? 'off' : 'ok');
+    fill.style.width = Math.round(((i + 1) / lines.length) * 100) + '%';
+    await new Promise(r => setTimeout(r, BOOT_STEP));
+  }
+  await new Promise(r => setTimeout(r, 420));
+  roomArrives();
+}
+
+async function greet() {
+  let how = 'wake';
+  try {
+    const r = await fetch('/greeting?k=' + KEY);
+    how = (await r.json()).greeting || 'wake';
+  } catch (e) { /* the short one, then */ }
+  if (how === 'boot') return bootSequence();
+  requestAnimationFrame(roomArrives);    /* the short open: the room simply arrives */
+}
+
+greet();

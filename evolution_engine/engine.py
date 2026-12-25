@@ -23,6 +23,7 @@ from core.llm_router import LLMError
 
 from core.actions import Blocked
 
+from . import checker
 from .analyzer import CapabilitySpec, _keywords, analyze, is_meta_request, make_buildable
 from .drafter import draft_skill
 from .prompts import ANSWER_SYSTEM
@@ -66,6 +67,9 @@ class EvolutionEngine:
         self.max_attempts = max(1, int(settings.get("evolution.max_attempts", 3)))
         self.timeout_s = float(settings.get("evolution.sandbox_timeout_s", 20))
         self.memory_mb = int(settings.get("evolution.sandbox_memory_mb", 256))
+        # Whether a draft also has to answer correctly, not merely run. One extra model call and one extra
+        # sandbox run per build; off, the forge behaves exactly as it did before there was a checker.
+        self.check_answers = bool(settings.get("evolution.check_answers", True))
         self._allow_risky_setting = bool(settings.get("evolution.allow_risky_calls", False))
 
     @property
@@ -111,6 +115,59 @@ class EvolutionEngine:
                 return result
             self._emit("packages", f"Installed '{pkg}'; re-verifying the skill...")
         return result
+
+    def _expectations(self, spec: CapabilitySpec, request: str) -> list[dict]:
+        """What a correct version must answer. Written before any code exists, and never shown any."""
+        if not self.check_answers:
+            return []
+        try:
+            found = checker.expectations(self.llm, request, spec.description)
+        except Exception:
+            return []
+        if found:
+            self._emit("check", f"Wrote {len(found)} check(s) on the answers, without seeing the code.")
+        return found
+
+    def _mark(self, code: str, spec: CapabilitySpec, request: str, expectations: list[dict]):
+        """Run the candidate against the expectations, in the sandbox. None when there are none.
+
+        A second sandbox run rather than more inputs on the first, deliberately: the first one decides
+        whether the thing works at all, and a checker that invented an odd input must not be able to void
+        that verdict. Here a crash is simply a miss.
+        """
+        if not expectations:
+            return None
+        try:
+            result = run_sandbox(code, expected_name=spec.name, must_match=request,
+                                 inputs=[case["ask"] for case in expectations],
+                                 timeout_s=self.timeout_s, memory_mb=self.memory_mb)
+            marks = checker.grade(expectations, result.outputs)
+        except Exception:
+            return None
+        self._log("expectations", skill=spec.name, passed=marks["passed"], total=marks["total"])
+        return marks
+
+    @staticmethod
+    def _keep_expectations(request: str, expectations: list[dict], marks) -> None:
+        """Put the expectations into the case bank: the ones it passed as cases, the rest as bug-catchers.
+
+        This is the first time anything but a crash or a correction has been able to put a POSITIVE
+        expectation in there. Until now the bank could say "never do that again" and never "this is the
+        right answer", so the learned half of the benchmark could detect a regression and never a fix.
+        """
+        if not expectations:
+            return
+        try:
+            from core.evolution import cases as casebank
+            from core.evolution.bench import judge          # noqa: F401  (vocabulary lives there)
+
+            missed = {m.split("“")[1].split("”")[0] for m in (marks or {}).get("misses", [])
+                      if "“" in m}
+            bugs = [c for c in expectations if c["ask"] in missed]
+            good = [c for c in expectations if c["ask"] not in missed]
+            casebank.learn(request, good, bug_cases=bugs, source="checker")
+        except Exception:
+            pass
 
     def _recent_lessons(self) -> list[str]:
         if self.learning is None:
@@ -246,6 +303,8 @@ class EvolutionEngine:
         target = Path(target).resolve()
         lessons = self._recent_lessons()
         last_feedback: str | None = None
+        # Written once, before the first draft exists, so no draft can shape them.
+        expectations = self._expectations(spec, request)
         for attempt in range(1, self.max_attempts + 1):
             if self.cancel_check and self.cancel_check():  # user interrupted (Ctrl+Alt+C)
                 self._emit("interrupt", "Build interrupted.")
@@ -301,6 +360,23 @@ class EvolutionEngine:
                 self._log("rejected", skill=spec.name, attempt=attempt, stage="credentials", detail=begging)
                 continue
 
+            # Everything above asked whether it runs. This asks whether it is right, against expectations
+            # written by something that never saw it. Soft: a failure costs an attempt, and the last
+            # attempt installs anyway with the misses kept as permanent cases, because one doubtful
+            # expectation must not be able to stop JARVIS building anything at all.
+            marks = self._mark(code, spec, request, expectations)
+            if marks is not None and marks["share"] < checker.PASS_MARK:
+                if attempt < self.max_attempts:
+                    feedback = ("It runs, but it got these wrong:\n- " + "\n- ".join(marks["misses"])
+                                + "\nFix the logic so these are right.")
+                    self._emit("reject", f"Answers wrong on {marks['total'] - marks['passed']} of "
+                                         f"{marks['total']} checks - redrafting.")
+                    self._log("rejected", skill=spec.name, attempt=attempt, stage="expectations",
+                              detail="; ".join(marks["misses"])[:2000])
+                    continue
+                self._emit("check", f"Installing it, but it still answers {marks['total'] - marks['passed']} "
+                                    f"of {marks['total']} checks wrongly - they are now permanent cases.")
+
             previous = target.read_text(encoding="utf-8") if target.exists() else None
             self._install(target, code, request)
             self.registry.reload()
@@ -313,6 +389,7 @@ class EvolutionEngine:
                 self._log("rejected", skill=spec.name, attempt=attempt, stage="load", detail=error)
                 continue
 
+            self._keep_expectations(request, expectations, marks)
             self._emit("install", f"Installed '{spec.name}' and hot-reloaded it (sandbox {result.duration_s:.1f}s).")
             self._log("repaired" if repairing else "installed", skill=spec.name, attempt=attempt,
                       request=request, sandbox_outputs=result.outputs)

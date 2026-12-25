@@ -45,9 +45,18 @@ def skill_source(body, name="probe", triggers=("probe",), origin="evolved"):
 
 
 class EvolutionLoopTests(IsolatedCase):
-    def make(self, llm):
+    def make(self, llm, check_answers=False):
+        """A JARVIS whose forge is the draft-and-verify loop these tests are about.
+
+        `check_answers` off by default here on purpose. The answer-checker (evolution_engine/checker.py)
+        adds a model call of its own before the first draft, which would consume one of the scripted
+        replies below and shift every positional assertion in this class by one. It has its own tests,
+        including one that drives this same loop with the gate on - see tests/test_evolution_ambition.py.
+        """
         self.skills_dir = self.tmp / "skills"
-        return Jarvis(load_settings(), llm=llm, registry=SkillRegistry(self.skills_dir),
+        settings = load_settings()
+        settings.data["evolution"]["check_answers"] = bool(check_answers)
+        return Jarvis(settings, llm=llm, registry=SkillRegistry(self.skills_dir),
                       memory=MemoryStore(self.tmp / "memory"), archive_dir=self.tmp / "archive")
 
     def test_missing_skill_is_drafted_verified_installed_and_used(self):

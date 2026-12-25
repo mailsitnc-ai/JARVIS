@@ -18,7 +18,15 @@ from pathlib import Path
 
 from . import clock
 
-TASKS = 12           # most learned tasks kept
+# How many real requests the bank remembers. Raised from twelve, because twelve was a ceiling on how
+# much of your actual use the benchmark could ever be made of - and the benchmark being narrow is the
+# thing that stops it detecting an improvement rather than only a catastrophe.
+#
+# The cost is honest and worth naming: a run samples a subset, so a bigger bank means more variation in
+# WHICH learned tasks a given run measures. That is why the bug-catchers are always included and the rest
+# are sampled with a day-stable seed, and why the learned score carries a wider noise margin than the
+# fixed one. A case that has caught a bug is the part that must not drift; the rest is breadth.
+TASKS = 30           # most learned tasks kept
 CASES = 14           # most cases per task
 MIN_REQUEST = 12     # a request shorter than this is not a task, it is a word
 
@@ -101,6 +109,32 @@ def cases_for(request: str) -> list[dict]:
 def remember_crash(request: str, ask: str) -> bool:
     """A real input that crashed a skill. From now on it must never crash it again."""
     return bool(learn(request, [], bug_cases=[{"ask": ask, "expect": {"no_crash": True}}], source="crash"))
+
+
+QUOTABLE = 90        # a wrong answer longer than this cannot be quoted back reliably
+
+
+def remember_correction(request: str, ask: str, wrong: str) -> bool:
+    """You told it an answer was wrong. Keep the input, and keep the answer it must stop giving.
+
+    This is the one case the benchmark could never write for itself. Verification knows what a skill
+    should do only as far as somebody thought to say; a crash tells you an input is bad but not what a
+    good answer looks like; and nothing in here can conjure the right answer out of "no, that's wrong".
+
+    But it does know one thing for certain afterwards: *that* answer, to *that* request, is wrong. So the
+    case is a negative one - never say this again - which is weaker than knowing the truth and far
+    stronger than nothing, and it is checkable without asking a model to have an opinion.
+
+    Only when the wrong answer is short enough to quote. A paragraph matched as a substring would fail on
+    a line break or a reworded preamble, and a case that fails for the wrong reason teaches the forge to
+    chase ghosts.
+    """
+    said = " ".join(str(wrong or "").split())
+    if len(said) > QUOTABLE or len(said) < 2:
+        return bool(learn(request, [], bug_cases=[{"ask": ask, "expect": {"no_crash": True}}],
+                          source="correction"))
+    return bool(learn(request, [], bug_cases=[{"ask": ask, "expect": {"not_contains": said}}],
+                      source="correction"))
 
 
 def as_tasks(limit: int = 3, seed: int | None = None) -> list[dict]:

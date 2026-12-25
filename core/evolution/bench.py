@@ -26,6 +26,17 @@ NOISE = 0.05           # one or two cases in forty is variance, not a regression
 LEARNED_NOISE = 0.15   # learned tasks are fewer and noisier, so a wider margin
 HISTORY = 5            # how many runs the baseline is the mean of
 
+# How many learned tasks a run includes. This is what lets the benchmark actually grow: it was fixed at
+# three, which meant the case bank could fill up with everything JARVIS had ever got wrong and the
+# benchmark would still only ever be three fixed tasks and three borrowed ones. A benchmark that cannot
+# widen cannot become a finer instrument, and run-to-run variance on a handful of tasks is larger than
+# any improvement worth detecting - so the width of the thing is the width of the gradient.
+#
+# It is bounded, because each task is a whole forge run of thirty to sixty seconds. At the ceiling a run
+# is about ten minutes, which is fine weekly and would not be fine hourly.
+LEARNED_FLOOR = 3
+LEARNED_CEILING = 9
+
 
 def _ask(ask, **expect):
     return {"ask": ask, "expect": expect}
@@ -146,7 +157,21 @@ def score_skill(skill, cases: list[dict], tmp: Path) -> dict:
     return {"passed": passed, "total": len(cases), "failures": failures}
 
 
-def run(llm, settings, tasks: list[dict] | None = None, learned_limit: int = 3,
+def learned_width(known: int | None = None) -> int:
+    """How many learned tasks this run should include, given how many are known.
+
+    It grows with the case bank rather than being fixed, but never faster than half of it: a bank of four
+    tasks is four things that happened to go wrong recently, and letting all four into a run that only has
+    three fixed tasks would hand most of the score to the newest noise.
+    """
+    if known is None:
+        from . import cases as casebank
+
+        known = len(casebank.tasks())
+    return max(LEARNED_FLOOR, min(LEARNED_CEILING, known // 2))
+
+
+def run(llm, settings, tasks: list[dict] | None = None, learned_limit: int | None = None,
         source: str = "", emit=None, forge=None) -> dict:
     """Forge every task in a scratch directory and score it. Returns the result; saves nothing.
 
@@ -160,7 +185,8 @@ def run(llm, settings, tasks: list[dict] | None = None, learned_limit: int = 3,
     from . import cases as casebank
 
     if tasks is None:
-        tasks = TASKS + casebank.as_tasks(learned_limit)
+        width = learned_width() if learned_limit is None else int(learned_limit)
+        tasks = TASKS + casebank.as_tasks(width)
     rows = []
     with tempfile.TemporaryDirectory(prefix="jarvis_bench_") as raw:
         tmp = Path(raw)

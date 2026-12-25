@@ -11,6 +11,11 @@ marked ineffective, benchmark tasks that keep failing - and then pursued up a la
     repair it         maintenance has usually tried this already
     build it again    from scratch, ignoring the existing source, which is sometimes the only way out
                       of a design that was wrong from the first draft
+    change myself     when repairing and rebuilding have both failed, the thing that is wrong is often
+                      not the skill. It is the routing that keeps sending you to it, or the forge that
+                      keeps writing the same bad draft - and those live in JARVIS's own source. This rung
+                      is the only place in the loop that can reach them, it is behind its own switch, and
+                      it is reached only after the two cheaper answers have genuinely been tried.
     ask               after that, it stops and says so. A loop that never gives up is a loop that
                       spends your afternoon rewriting the same broken file.
 
@@ -32,7 +37,7 @@ _WORD = re.compile(r"[a-z0-9]{3,}")
 _DULL = frozenset("the and for with that this from skill skills jarvis thing things run runs "
                   "time times make made build built fix fixed repair repaired it its".split())
 
-LADDER = ("repair", "rebuild", "ask")
+LADDER = ("repair", "rebuild", "patch", "ask")
 
 
 def path() -> Path:
@@ -195,6 +200,20 @@ def pursue(hands, budget: int = 1, now: float | None = None) -> list[str]:
             goal["state"] = "asking"
             said.append(f"'{subject}' keeps coming back and I've run out of ideas - it's in the list for you.")
             ledger.log("goal_asking", ref=goal["id"], title=goal.get("title"))
+        elif step == "patch":
+            # Two attempts at the skill have not fixed it, so propose changing the part of JARVIS that
+            # keeps producing it. Never applied here: this only ever raises a proposal, and whether it
+            # can apply itself is trust's answer, not a goal's.
+            proposals.propose("patch", subject,
+                              f"repairing and rebuilding it have both failed, so the problem is "
+                              f"probably in my own code rather than in '{subject}'",
+                              evidence=goal.get("why") or [],
+                              needs_person=not _patching_allowed(), now=now)
+            goal["tries"] = int(goal.get("tries") or 0) + 1
+            goal["step"] = int(goal.get("step") or 0) + 1
+            said.append(f"'{subject}' has survived a repair and a rebuild - queued a change to my own "
+                        f"source instead.")
+            ledger.log("goal_step", ref=goal["id"], step="patch")
         elif step == "rebuild":
             ok, name, detail = _rebuild(hands, subject)
             goal["tries"] = int(goal.get("tries") or 0) + 1
@@ -223,3 +242,12 @@ def _rebuild(hands, subject: str) -> tuple[bool, str, str]:
         return hands.build(request)
     except Exception as exc:
         return False, "", f"{type(exc).__name__}: {exc}"
+
+
+def _patching_allowed() -> bool:
+    try:
+        from . import trust
+
+        return trust.patches_allowed()
+    except Exception:
+        return False

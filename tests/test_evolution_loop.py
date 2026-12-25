@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 
 from tests.helpers import IsolatedCase  # noqa: E402
 
-from core.evolution import (bench, cases, ledger, maintenance, probation,  # noqa: E402
+from core.evolution import (bench, cases, clock, ledger, maintenance, probation,  # noqa: E402
                             proposals, telemetry, triggers, trust)
 
 TASK = {"id": "t", "build": "convert roman numerals",
@@ -300,8 +300,47 @@ class ProbationTests(IsolatedCase):
 
 class TrustTests(IsolatedCase):
     def test_it_starts_cautious(self):
+        """Cold, it may try ONE change of a cheap kind - and then it must wait for the verdict.
+
+        It used to be able to try nothing at all, which read as caution and was really a deadlock: a kind
+        earned its licence by surviving probation, and nothing could reach probation without the licence.
+        What makes the provisional licence cautious rather than reckless is the second assertion.
+        """
         self.assertEqual(trust.mode(), "earned")
+        allowed, why = trust.may_apply("repair")
+        self.assertTrue(allowed)
+        self.assertIn("provisional", why)
+
+        probation.start("repair", "something", before={"runs": 10, "trouble": 0.5})
+        blocked, why = trust.may_apply("repair")
+        self.assertFalse(blocked)
+        self.assertIn("one at a time", why)
+
+    def test_a_rollback_takes_the_provisional_licence_too(self):
+        ledger.log("probation_reverted", kind="repair", skill="bad")
+        allowed, why = trust.may_apply("repair")
+        self.assertFalse(allowed)
+        self.assertIn("rolled back", why)
+
+    def test_only_the_cheap_undoable_kinds_may_bootstrap(self):
+        for kind in trust.BOOTSTRAP_KINDS:
+            self.assertTrue(trust.provisional(kind)[0], kind)
+        for kind in ("retire", "guideline", "invent", "patch"):
+            self.assertFalse(trust.provisional(kind)[0], kind)
+
+    def test_bootstrapping_can_be_switched_off_entirely(self):
+        trust.allow_bootstrap(False)
         self.assertFalse(trust.may_apply("repair")[0])
+        self.assertFalse(trust.may_apply("skill")[0])
+
+    def test_a_provisional_run_can_walk_all_the_way_to_a_real_licence(self):
+        """One at a time, five times, with no person involved - and then it is earned outright."""
+        for i in range(trust.EARN):
+            self.assertTrue(trust.may_apply("repair")[0], f"blocked at survival {i}")
+            ledger.log("probation_keep", kind="repair", skill=f"s{i}")
+        allowed, why = trust.may_apply("repair")
+        self.assertTrue(allowed)
+        self.assertIn("earned it", why)
 
     def test_a_kind_earns_its_licence_by_surviving(self):
         for i in range(trust.EARN):
@@ -319,7 +358,9 @@ class TrustTests(IsolatedCase):
     def test_trust_is_per_kind_not_shared(self):
         for i in range(trust.EARN):
             ledger.log("probation_keep", kind="repair", skill=f"s{i}")
-        self.assertTrue(trust.may_apply("repair")[0])
+        ledger.log("probation_reverted", kind="skill", skill="bad")
+        self.assertIn("earned it", trust.may_apply("repair")[1])
+        # 'skill' has a rollback against it; 'repair' having earned its licence does nothing for it.
         self.assertFalse(trust.may_apply("skill")[0])
 
     def test_changing_its_own_source_always_needs_a_separate_yes(self):
@@ -494,10 +535,26 @@ class MaintenanceTests(IsolatedCase):
         return [{"asked": "transcribe audio", "times": 2, "phrasings": ["transcribe audio"]}]
 
     def test_in_propose_mode_it_notices_and_does_nothing(self):
+        # This used to pass without setting the mode at all, on `earned` with no survivals - so it was
+        # really testing the deadlock that the provisional licence removed, under the name of propose
+        # mode. Saying which mode it means is the point of the test.
+        trust.set_mode("propose")
         hands = Fake(gaps=self.gap())
         self.assertEqual(maintenance.run(hands), [])
         self.assertEqual(hands.did, [])
         self.assertTrue(proposals.pending(), "it should still have written the proposal down")
+
+    def test_cold_in_earned_mode_it_tries_exactly_one(self):
+        """The provisional licence, from the outside: one change, then it waits to be judged."""
+        hands = Fake(gaps=self.gap())
+        said = maintenance.run(hands)
+        self.assertEqual([what for what, _ in hands.did], ["build"])
+        self.assertEqual(len(probation.watching()), 1)
+
+        # Second pass, nothing settled: it must not reach for another one of the same kind.
+        hands.did.clear()
+        maintenance.run(hands, now=clock.now() + maintenance.PASS_HOURS * 3600 + 1)
+        self.assertEqual([what for what, _ in hands.did if what == "build"], [])
 
     def test_in_auto_mode_it_acts(self):
         trust.set_mode("auto")
