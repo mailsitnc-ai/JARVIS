@@ -74,9 +74,20 @@ class RoutingTests(IsolatedCase):
         self.assertEqual(skill.run("open github.com", {"dry_run": True}), "Would open https://github.com in your browser.")
 
     def test_all_builtin_skills_load(self):
+        """Every built-in skill imports - except one whose OPTIONAL package is not installed.
+
+        install.sh runs this suite and refuses to go on if it fails, which is the right call for a
+        broken clone and the wrong one for a missing extra: Pillow and numpy are listed as optional,
+        so a machine without them was failing here and killing the whole install before it began.
+        A skill that cannot load for any OTHER reason is still a hard failure.
+        """
         registry = SkillRegistry(SKILLS_DIR)
         registry.reload()
-        self.assertEqual({n: e for n, e in registry.errors.items()}, {})
+        optional = ("PIL", "numpy", "cv2", "mediapipe", "sounddevice", "whisper")
+        real = {n: e for n, e in registry.errors.items()
+                if not (e.startswith("ModuleNotFoundError")
+                        and any(f"'{m}'" in e for m in optional))}
+        self.assertEqual(real, {})
         for name in BUILTIN_SKILLS:
             self.assertIn(name, registry.skills)
 

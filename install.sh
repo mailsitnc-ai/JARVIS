@@ -67,6 +67,23 @@ else
     warn "           macOS: brew install python-tk   Debian/Ubuntu: sudo apt install python3-tk"
 fi
 
+# -- 1b. dependencies, before the suite that would otherwise fail without them --
+# This was missing entirely: the installer went straight from "found a Python" to running the tests,
+# which import Pillow and numpy, so on a clean machine the suite failed and step 2 killed the install
+# before it had done anything at all.
+if [ -f "$ROOT/requirements.txt" ]; then
+    say ""
+    say "Installing dependencies..."
+    if "$PY" -m pip install --quiet --disable-pip-version-check -r "$ROOT/requirements.txt" 2>/dev/null \
+    || "$PY" -m pip install --quiet --disable-pip-version-check --user -r "$ROOT/requirements.txt" 2>/dev/null; then
+        say "  dependencies installed"
+    else
+        warn "  couldn't install some packages automatically."
+        warn "  JARVIS still runs - image and audio features will be the ones missing."
+        warn "  To add them yourself:  $PY -m pip install --user -r requirements.txt"
+    fi
+fi
+
 # -- 2. the suite, because a broken clone should fail here and not at 3am ------
 if [ "$RUN_TESTS" = 1 ]; then
     say ""

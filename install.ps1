@@ -29,6 +29,24 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+# Dependencies BEFORE the suite that imports them. Without this the tests failed on a clean machine
+# for a missing Pillow or numpy, and the block below killed the install before it had done anything.
+$req = Join-Path $root "requirements.txt"
+if (Test-Path $req) {
+    Write-Host "Installing dependencies..."
+    & $py -m pip install --quiet --disable-pip-version-check -r $req 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        & $py -m pip install --quiet --disable-pip-version-check --user -r $req 2>$null
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  couldn't install some packages automatically." -ForegroundColor Yellow
+        Write-Host "  JARVIS still runs - image and audio features will be the ones missing." -ForegroundColor Yellow
+        Write-Host "  To add them yourself:  $py -m pip install --user -r requirements.txt" -ForegroundColor Yellow
+    } else {
+        Write-Host "  dependencies installed"
+    }
+}
+
 if (-not $NoTests) {
     Write-Host "Running tests (skip with -NoTests)..."
     # Isolated data dir: the suite stores fake keys and config, and without this it writes them straight
