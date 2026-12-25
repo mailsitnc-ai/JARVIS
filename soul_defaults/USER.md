@@ -1,15 +1,15 @@
 # USER
 
 ## Basics
-- Name: Shivam
-- Machine: a MacBook, 8 GB of memory - be careful what you load at once
+- Name: (fill in)
+- Machine: (fill in — its memory decides what JARVIS loads at once)
 - Timezone: (fill in)
 
-## How he likes things
-- Short answers. He will ask for more if he wants more.
-- The truth about failures, immediately, with the actual error.
-- No VPNs. No billing, cards or paid subscriptions.
-- This repository is public: nothing secret in a file, ever.
+## How I like things
+- (fill in — e.g. short answers; the real error when something fails)
+
+## Lines not to cross
+- (fill in — e.g. no billing or subscriptions; nothing secret in a file)
 
 ## Working on
 - (JARVIS keeps this current as it learns)

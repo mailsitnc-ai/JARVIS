@@ -324,8 +324,9 @@ async function turn(untilSilence) {
 let offline = false, listening = null, brain = null;
 try { brain = JSON.parse(localStorage.getItem('jarvis-brain') || 'null'); } catch (e) {}
 
-const RULES = "You are JARVIS, speaking to Shivam, who you address as sir. You are running on his "
-  + "phone because his Mac is asleep or switched off, so you cannot touch the Mac right now. "
+const RULES = "You are JARVIS. Address the person as sir unless your own USER notes say otherwise. "
+  + "You are running on their phone because their Mac is asleep or switched off, so you cannot touch "
+  + "the Mac right now. "
   + "Answer in at most three short spoken sentences - no lists, no markdown. If what he asks needs "
   + "his Mac (opening apps or files, WhatsApp, screenshots, typing, anything on the laptop), reply "
   + "with exactly LAPTOP: followed by his request in plain words and nothing else.";
